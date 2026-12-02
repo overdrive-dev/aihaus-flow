@@ -222,8 +222,13 @@ test("tool CLIs run when invoked through a linked directory", async (context) =>
       return;
     }
     try {
-      for (const tool of ["evidence-validate.mjs", "scope-check.mjs", "online-action-gate.mjs"]) {
-        const result = spawnSync(process.execPath, [path.join(link, tool)], { cwd: temp, encoding: "utf8" });
+      for (const [tool, args] of [
+        ["evidence-validate.mjs", []],
+        ["scope-check.mjs", []],
+        ["online-action-gate.mjs", []],
+        ["task.mjs", ["create"]],
+      ]) {
+        const result = spawnSync(process.execPath, [path.join(link, tool), ...args], { cwd: temp, encoding: "utf8" });
         assert.equal(result.status, 2, `${tool}: ${result.stderr || result.stdout}`);
         assert.notEqual(`${result.stdout}${result.stderr}`.trim(), "", tool);
       }

@@ -493,3 +493,33 @@ test("Task authority: external blocks write commands while keeping list read-onl
     assert.deepEqual(await readdir(path.join(temp, ".aihaus", "memory", "kanban", status)), []);
   }
 }));
+
+test("Task authority: external ignores non-accepted ADRs and matches indented, numbered, and backticked declarations", () => withRepo("aihaus-task-external-variants-", async (temp, tool) => {
+  const decisions = path.join(temp, ".aihaus", "memory", "project", "decisions.md");
+  const procedures = path.join(temp, ".aihaus", "memory", "project", "procedures.md");
+
+  for (const inactiveDoc of [
+    "# Decisions\n\n## ADR-001 — Evaluate Linear\n\n**Status:** proposed\n\n### Decision\n\n- **Task authority:** external (Linear)\n",
+    "# Decisions\n\n## ADR-002 — Draft Tracker\n\n- Status: draft\n- `Task authority: external`\n",
+    "# Decisions\n\n## ADR-003 — Retired Tracker\n\n- **Status:** superseded\n- Task authority: external\n\n## ADR-004 — File Kanban\n\n- **Status:** accepted\n- Task authority: file\n",
+    "# Decisions\n\n## ADR-005 — Rejected Tracker\n\nStatus: rejected\n1. Task authority: external\n",
+  ]) {
+    await writeFile(decisions, inactiveDoc, "utf8");
+    const created = JSON.parse(
+      run(process.execPath, [tool, "create", "--title", "Allowed local task", "--room", "feature", "--json"], temp).stdout,
+    );
+    assert.equal(created.status, "backlog");
+  }
+
+  for (const [target, activeDoc] of [
+    [decisions, "# Decisions\n\n## ADR-010 — Linear\n\n- `Task authority: external`\n"],
+    [decisions, "# Decisions\n\n## ADR-001 — Old\n\nStatus: proposed\nTask authority: external\n\n## ADR-002 — Active\n\nStatus: accepted\n  - **Task authority:** `external` (Linear)\n"],
+    [procedures, "# Procedures\n\n## Intake\n\n1. Task authority: external\n"],
+  ]) {
+    await writeFile(decisions, "# Decisions\n", "utf8");
+    await writeFile(procedures, "# Procedures\n", "utf8");
+    await writeFile(target, activeDoc, "utf8");
+    const failed = runFailure(process.execPath, [tool, "create", "--title", "Blocked shadow task", "--room", "feature"], temp);
+    assert.match(JSON.parse(failed.stderr).error, /file kanban is inactive \(Task authority: external\)/);
+  }
+}));

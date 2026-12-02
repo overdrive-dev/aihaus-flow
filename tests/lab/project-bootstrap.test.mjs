@@ -1041,3 +1041,145 @@ test("refresh layout ignores directories that hold only aihaus host skills", asy
     await rm(repository, { recursive: true, force: true });
   }
 });
+
+test("refresh discovers .cjs application sources and .env template files without over-synthesizing", async () => {
+  const repository = await mkdtemp(path.join(os.tmpdir(), "aihaus-refresh-cjs-env-"));
+  try {
+    await initializeGit(repository);
+    await writeFile(path.join(repository, ".env.example"), "PORT=3000\n", "utf8");
+    await writeFile(path.join(repository, ".env.sample"), "HOST=127.0.0.1\n", "utf8");
+    await writeFile(path.join(repository, ".env.template"), "LOG_LEVEL=info\n", "utf8");
+    commitAll(repository, "env templates only");
+    install(repository);
+
+    let { result, packet } = await packetAfterRefresh(repository);
+    assert.equal(result.readyForSynthesis, false);
+    for (const templateName of [".env.example", ".env.sample", ".env.template"]) {
+      const discovered = packet.sources.find((source) => source.path === templateName);
+      assert.ok(discovered, `${templateName} should appear in discovery.sources`);
+      assert.ok(!result.skipped.some((entry) => entry.path === templateName));
+    }
+    const envTarget = packet.memoryTargets.find((target) => target.path.endsWith("/environment.md"));
+    assert.ok(envTarget.candidateSources.includes(".env.example"));
+
+    await mkdir(path.join(repository, "src"), { recursive: true });
+    await writeFile(path.join(repository, "src", "worker.cjs"), "module.exports = { ready: true };\n", "utf8");
+    commitAll(repository, "add commonjs worker");
+
+    ({ result, packet } = await packetAfterRefresh(repository));
+    assert.equal(result.readyForSynthesis, true);
+    const cjsSource = packet.sources.find((source) => source.path === "src/worker.cjs");
+    assert.ok(cjsSource, "src/worker.cjs should appear in discovery.sources");
+    assert.ok(cjsSource.kinds.includes("application-source"));
+  } finally {
+    await rm(repository, { recursive: true, force: true });
+  }
+});
+
+test("refresh supports wrapped and commit-prefixed provenance, scopes page commits to preamble paragraphs, and scans topic pages", async () => {
+  const labRoot = await mkdtemp(path.join(os.tmpdir(), "aihaus-refresh-provenance-topics-"));
+  const repository = path.join(labRoot, "consumer");
+  const outside = path.join(labRoot, "outside");
+  try {
+    await initializeGit(repository);
+    await mkdir(path.join(repository, "src"), { recursive: true });
+    await writeFile(path.join(repository, "README.md"), "# Service\n\nRuns locally.\n", "utf8");
+    await writeFile(path.join(repository, "src", "server.mjs"), "export const port = 3000;\n", "utf8");
+    commitAll(repository, "initial service");
+    const oldCommit = run("git", ["rev-parse", "HEAD"], repository).stdout.trim();
+
+    await writeFile(path.join(repository, "README.md"), "# Service\n\nRuns locally on port 3000.\n", "utf8");
+    commitAll(repository, "clarify readme");
+    const newCommit = run("git", ["rev-parse", "HEAD"], repository).stdout.trim();
+
+    install(repository);
+    const memoryDir = path.join(repository, ".aihaus", "memory", "project");
+
+    await writeFile(
+      path.join(memoryDir, "knowledge.md"),
+      `# Knowledge\n\n- Current server \`src/server.mjs\` (reverted deadbeef0).\n`,
+      "utf8",
+    );
+    const revertedOnly = bootstrapResult(repository);
+    assert.equal(
+      revertedOnly.memory.targets.find((target) => target.path.endsWith("/knowledge.md")).hasProvenance,
+      false,
+    );
+
+    for (const [index, name] of memoryNames.entries()) {
+      const citation = index % 2 === 0
+        ? `(reviewed\n  ${newCommit})`
+        : `(commit ${newCommit})`;
+      await writeFile(
+        path.join(memoryDir, name),
+        `# ${name}\n\n- Service runs on port 3000. Source: \`README.md\` ${citation}.\n`,
+        "utf8",
+      );
+    }
+    await writeFile(
+      path.join(memoryDir, "environment.md"),
+      [
+        "# Environment",
+        "",
+        `Reviewed at commit ${newCommit}.`,
+        "",
+        "## Local configuration",
+        "",
+        `- Copy local overrides into \`.env\` (verified ${oldCommit}).`,
+        "- Entrypoint lives in `src/server.mjs` and docs live in `README.md`.",
+        "",
+      ].join("\n"),
+      "utf8",
+    );
+
+    await mkdir(path.join(memoryDir, "environments"), { recursive: true });
+    await writeFile(
+      path.join(memoryDir, "runbook-topic.md"),
+      `# Runbook topic\n\n- Start \`src/server.mjs\` directly (reviewed\n  ${newCommit}).\n`,
+      "utf8",
+    );
+    await writeFile(
+      path.join(memoryDir, "environments", "staging.md"),
+      `# Staging\n\n- Overview in \`README.md\` (commit ${newCommit}).\n`,
+      "utf8",
+    );
+    await mkdir(outside, { recursive: true });
+    await writeFile(path.join(outside, "ignored.md"), "# Ignored\n\n- Cite `README.md`.\n", "utf8");
+    await symlink(
+      outside,
+      path.join(memoryDir, "linked-dir"),
+      process.platform === "win32" ? "junction" : "dir",
+    );
+
+    const readyPacket = bootstrapResult(repository);
+    assert.equal(readyPacket.memoryReadiness, "ready");
+    const cleanStatus = bootstrapResult(repository, ["--status"]).status;
+    assert.deepEqual(cleanStatus.staleClaims, []);
+
+    await writeFile(path.join(repository, "src", "server.mjs"), "export const port = 4000;\n", "utf8");
+    const staleAfterChange = bootstrapResult(repository, ["--status"]).status.staleClaims;
+    assert.ok(
+      staleAfterChange.some(
+        (claim) =>
+          claim.page === ".aihaus/memory/project/runbook-topic.md" &&
+          claim.source === "src/server.mjs" &&
+          claim.reason === "source-changed-since-review",
+      ),
+    );
+    assert.ok(!staleAfterChange.some((claim) => claim.reason === "ambiguous-review-provenance"));
+
+    await writeFile(path.join(repository, "README.md"), "# Service\n\nRuns on port 4000.\n", "utf8");
+    const staleSubdir = bootstrapResult(repository, ["--status"]).status.staleClaims;
+    assert.ok(
+      staleSubdir.some(
+        (claim) =>
+          claim.page === ".aihaus/memory/project/environments/staging.md" &&
+          claim.source === "README.md" &&
+          claim.reason === "source-changed-since-review",
+      ),
+    );
+    assert.ok(!staleSubdir.some((claim) => claim.page.includes("linked-dir")));
+  } finally {
+    await rm(labRoot, { recursive: true, force: true });
+  }
+});

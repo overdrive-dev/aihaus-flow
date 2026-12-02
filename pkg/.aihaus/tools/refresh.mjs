@@ -2,7 +2,7 @@
 
 import { spawnSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { access, chmod, lstat, mkdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
+import { access, chmod, lstat, mkdir, readdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { assertPathWithin } from "./path-safety.mjs";
 
@@ -51,7 +51,7 @@ const memorySpecs = [
   },
   {
     name: "environment.md",
-    kinds: ["manifest", "lockfile", "ci", "container", "deployment"],
+    kinds: ["manifest", "lockfile", "ci", "container", "deployment", "env-template"],
     instruction: "Describe local and hosted topology plus credential locations without copying credential values.",
   },
   {
@@ -147,18 +147,13 @@ const authoritativeKinds = new Set([
   "readme",
   "test-config",
 ]);
-const applicationExtensions = new Set([
-  ".c", ".cc", ".clj", ".cljs", ".cpp", ".cs", ".dart", ".ex", ".exs",
-  ".fs", ".fsx", ".go", ".h", ".hpp", ".java", ".js", ".jsx", ".kt",
-  ".kts", ".mjs", ".php", ".py", ".rb", ".rs", ".scala", ".sh", ".sql",
-  ".svelte", ".swift", ".ts", ".tsx", ".vue",
-]);
 const codeExtensions = new Set([
   ".c", ".cc", ".cjs", ".clj", ".cljs", ".cpp", ".cs", ".dart", ".ex", ".exs",
   ".fs", ".fsx", ".go", ".h", ".hpp", ".java", ".js", ".jsx", ".kt", ".kts",
   ".mjs", ".php", ".py", ".rb", ".rs", ".scala", ".svelte", ".swift", ".ts",
   ".tsx", ".vue",
 ]);
+const applicationExtensions = new Set([...codeExtensions, ".sh", ".sql"]);
 
 async function exists(target) {
   try {
@@ -338,6 +333,9 @@ function classify(relative) {
   if (/^dockerfile(?:\..+)?$/.test(base) || /^(docker-)?compose(?:\..+)?\.ya?ml$/.test(base)) {
     kinds.add("container");
   }
+  if (/^\.env\.(?:example|sample|template)$/.test(base)) {
+    kinds.add("env-template");
+  }
   if (
     segments.some((segment) => ["migrations", "migration", "db-migrate", "db-migrations"].includes(segment))
   ) {
@@ -474,8 +472,7 @@ async function memoryTargets(repository, sources, warnings) {
       const text = markdownText(content);
       status = templateHashes.get(spec.name) === digest(text) ? "template" : "existing";
       hasContent = status === "existing" && hasMemoryContent(text);
-      hasProvenance = /\b[0-9a-f]{7,40}\b|\bsha256:\s*[0-9a-f]{64}\b/i.test(text) &&
-        citedPaths(text).some((source) => sources.some((candidate) => candidate.path === source));
+      hasProvenance = hasSourceProvenance(text, sources);
     } else {
       warnings.push("canonical memory target is missing: " + relative);
     }
@@ -544,8 +541,9 @@ function memoryGapsFor(packet) {
 // shortcut: bare legacy paths are tokenized and checked against Git/discovery;
 // use backticks for paths containing spaces, one source per hash citation.
 const pathTokenPattern = /[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)*/g;
-const provenanceClausePattern = /\b(?:review(?:ed|s)?|verified)\b[^\n]*/gi;
+const provenanceKeywordPattern = /\b(?:review(?:ed|s)?|verified|(?<!\breverted\s+)(?:at\s+)?commit)\b/gi;
 const commitTokenPattern = /\b[0-9a-f]{7,40}\b/gi;
+const blockSplitPattern = /\n\s*\n|\n(?=\s*(?:[-*+]|\d+\.)\s)/;
 
 function citedPaths(text) {
   return [...new Set([
@@ -562,14 +560,25 @@ function citedPaths(text) {
 }
 
 function extractProvenanceTokens(text) {
-  const withoutSha256 = text.replace(/\bsha256:\s*[0-9a-f]{64}\b/gi, " ");
+  const withoutSha256 = text
+    .replace(/\r\n?/g, "\n")
+    .replace(/\bsha256:\s*[0-9a-f]{64}\b/gi, " ")
+    .replace(/\(\s*reverted\b[^)]*\)?/gi, " ");
   const tokens = new Set();
-  for (const clause of withoutSha256.match(provenanceClausePattern) ?? []) {
-    for (const token of clause.match(commitTokenPattern) ?? []) {
-      tokens.add(token.toLowerCase());
+  for (const segment of withoutSha256.split(/\n\s*\n|\n(?=\s*(?:#{1,6}\s|(?:[-*+]|\d+\.)\s))/)) {
+    for (const match of segment.matchAll(provenanceKeywordPattern)) {
+      const clause = segment.slice(match.index, match.index + 160);
+      for (const token of clause.match(commitTokenPattern) ?? []) {
+        tokens.add(token.toLowerCase());
+      }
     }
   }
   return [...tokens];
+}
+
+function hasSourceProvenance(text, sources) {
+  return (extractProvenanceTokens(text).length > 0 || /\bsha256:\s*[0-9a-f]{64}\b/i.test(text)) &&
+    citedPaths(text).some((source) => sources.some((candidate) => candidate.path === source));
 }
 
 function primeCommitCache(repository, tokens, cache) {
@@ -605,11 +614,69 @@ function blockDeclaredSources(block, knownPaths) {
     );
 }
 
+async function topicMemoryPages(repository, sources, canonicalPaths) {
+  const projectRoot = path.join(repository, ".aihaus", "memory", "project");
+  await assertPathWithin({ root: repository, candidate: projectRoot });
+  const rootInfo = await lstat(projectRoot).catch((error) => {
+    if (error.code === "ENOENT") return null;
+    throw error;
+  });
+  if (!rootInfo || !rootInfo.isDirectory() || rootInfo.isSymbolicLink()) return [];
+
+  const files = [];
+  const rootEntries = (await readdir(projectRoot)).sort((left, right) => left.localeCompare(right));
+  for (const name of rootEntries) {
+    if (name.startsWith(".")) continue;
+    const candidate = path.join(projectRoot, name);
+    const info = await lstat(candidate).catch((error) => {
+      if (error.code === "ENOENT") return null;
+      throw error;
+    });
+    if (!info || info.isSymbolicLink()) continue;
+    await assertPathWithin({ root: repository, candidate });
+    if (info.isFile()) {
+      if (!name.toLowerCase().endsWith(".md") || name.toLowerCase() === "readme.md") continue;
+      const relative = `.aihaus/memory/project/${name}`;
+      if (!canonicalPaths.has(relative)) files.push({ relative, file: candidate, size: info.size });
+    } else if (info.isDirectory()) {
+      const subEntries = (await readdir(candidate)).sort((left, right) => left.localeCompare(right));
+      for (const subName of subEntries) {
+        if (subName.startsWith(".") || !subName.toLowerCase().endsWith(".md") || subName.toLowerCase() === "readme.md") continue;
+        const subCandidate = path.join(candidate, subName);
+        const subInfo = await lstat(subCandidate).catch((error) => {
+          if (error.code === "ENOENT") return null;
+          throw error;
+        });
+        if (!subInfo || !subInfo.isFile() || subInfo.isSymbolicLink()) continue;
+        await assertPathWithin({ root: repository, candidate: subCandidate });
+        const relative = `.aihaus/memory/project/${name}/${subName}`;
+        if (!canonicalPaths.has(relative)) files.push({ relative, file: subCandidate, size: subInfo.size });
+      }
+    }
+  }
+
+  const pages = [];
+  for (const { relative, file, size } of files) {
+    if (size > maximumHashedBytes) continue;
+    const text = markdownText(await readFile(file));
+    pages.push({
+      target: {
+        path: relative,
+        hasContent: hasMemoryContent(text),
+        hasProvenance: hasSourceProvenance(text, sources),
+      },
+      text,
+    });
+  }
+  return pages;
+}
+
 async function staleClaimsFor(repository, packet) {
   const claims = [];
   const commitCache = new Map();
   const reviewCache = new Map();
   const currentSources = new Map(packet.sources.map((source) => [source.path, source]));
+  const canonicalPaths = new Set(packet.memoryTargets.map((target) => target.path));
   const pages = [];
   const allTokens = [];
   for (const target of packet.memoryTargets) {
@@ -619,6 +686,10 @@ async function staleClaimsFor(repository, packet) {
     const text = markdownText(await readFile(file));
     allTokens.push(...extractProvenanceTokens(text));
     pages.push({ target, text });
+  }
+  for (const page of await topicMemoryPages(repository, packet.sources, canonicalPaths)) {
+    allTokens.push(...extractProvenanceTokens(page.text));
+    pages.push(page);
   }
   primeCommitCache(repository, allTokens, commitCache);
 
@@ -636,10 +707,17 @@ async function staleClaimsFor(repository, packet) {
     }
     const firstSectionIndex = text.search(/^##\s+/m);
     const preambleText = firstSectionIndex < 0 ? text : text.slice(0, firstSectionIndex);
-    const blocks = text.split(/\n\s*\n|\n(?=\s*(?:[-*+] |\d+\. ))/);
-    const pageLevelCommits = new Set(citedCommits(repository, preambleText, commitCache));
-    for (const block of blocks) {
-      if (blockDeclaredSources(block, knownPaths).length === 0) {
+    const preambleBlocks = preambleText.split(blockSplitPattern);
+    const blocks = text.split(blockSplitPattern);
+    const pageLevelCommits = new Set();
+    for (const block of preambleBlocks) {
+      if (
+        !/^\s*(?:[-*+]|\d+\.)\s/.test(block) &&
+        blockDeclaredSources(block, knownPaths).length === 0 &&
+        !/\bsource:\s*\S/i.test(block) &&
+        !citedPaths(block).some((token) => isSensitive(token) || isInternal(token)) &&
+        ![...block.matchAll(/`([^`\n]+)`/g)].some(([, token]) => !/^[0-9a-f]{7,40}$/i.test(token.trim()))
+      ) {
         for (const commit of citedCommits(repository, block, commitCache)) pageLevelCommits.add(commit);
       }
     }

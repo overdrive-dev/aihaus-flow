@@ -1,20 +1,23 @@
 #!/usr/bin/env node
 
 import { realpathSync } from "node:fs";
-import { readFile, stat } from "node:fs/promises";
+import { lstat, readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { assertPathWithin } from "./path-safety.mjs";
 
 const usage = "Usage: node .aihaus/tools/online-action-gate.mjs --command <command> [--repo <path>] [--json]\nHelp: --help or -h as the only argument.";
 const DEFAULT_MAX_AGE_MS = 12 * 60 * 60 * 1000;
 
+const COMMAND_BOUNDARY = String.raw`(?:^|[\n;&|(\x60])\s*`;
 const GIT_VALUE = String.raw`(?:"[^"]*"|'[^']*'|\S+)`;
 const GIT_OPTION = String.raw`(?:-[Cc]\s+${GIT_VALUE}|--(?:git-dir|work-tree|namespace|exec-path|config-env)(?:=|\s+)${GIT_VALUE}|--?[\w-]+(?:=${GIT_VALUE})?)`;
+const GH_OPTION = String.raw`(?:-[RH]\s*${GIT_VALUE}|--(?:repo|hostname)(?:=|\s+)${GIT_VALUE}|--?[\w-]+(?:=${GIT_VALUE})?)`;
 
 const ONLINE_PATTERNS = [
-  { kind: "git-push", pattern: new RegExp(String.raw`(?:^|[\n;&|(\x60])\s*git(?:\s+${GIT_OPTION})*\s+push\b`, "i") },
-  { kind: "github-merge", pattern: /\bgh\s+pr\s+merge\b/i },
-  { kind: "github-release", pattern: /\bgh\s+release\s+(?:create|upload|delete)\b/i },
+  { kind: "git-push", pattern: new RegExp(String.raw`${COMMAND_BOUNDARY}git(?:\s+${GIT_OPTION})*\s+push\b`, "i") },
+  { kind: "github-merge", pattern: new RegExp(String.raw`${COMMAND_BOUNDARY}gh(?:\s+${GH_OPTION})*\s+pr(?:\s+${GH_OPTION})*\s+merge\b`, "i") },
+  { kind: "github-release", pattern: new RegExp(String.raw`${COMMAND_BOUNDARY}gh(?:\s+${GH_OPTION})*\s+release(?:\s+${GH_OPTION})*\s+(?:create|upload|delete)\b`, "i") },
   { kind: "package-publish", pattern: /\b(?:npm|pnpm|yarn)\s+publish\b/i },
   { kind: "container-push", pattern: /\bdocker\s+(?:image\s+)?push\b/i },
   { kind: "kubernetes-mutate", pattern: /\bkubectl\s+(?:apply|create|delete|patch|replace|rollout)\b/i },
@@ -35,17 +38,20 @@ export async function evaluateOnlineAction({ command, repo = process.cwd(), maxA
   }
 
   const sentinel = path.join(repo, ".aihaus", "state", "active-flow");
-  let info;
   try {
-    info = await stat(sentinel);
+    await assertPathWithin({ root: repo, candidate: sentinel });
+    const info = await lstat(sentinel);
+    if (!info.isFile() || info.isSymbolicLink() || info.size === 0 || info.size > 4096) {
+      return { allowed: false, reason: "online-action-without-active-flow", ...classification };
+    }
+    if (Number.isFinite(maxAgeMs) && maxAgeMs >= 0 && now - info.mtimeMs > maxAgeMs) {
+      return { allowed: false, reason: "stale-active-flow", ...classification };
+    }
+    if (!(await readFile(sentinel, "utf8")).trim()) {
+      return { allowed: false, reason: "online-action-without-active-flow", ...classification };
+    }
   } catch {
     return { allowed: false, reason: "online-action-without-active-flow", ...classification };
-  }
-  if (!info.isFile() || !(await readFile(sentinel, "utf8")).trim()) {
-    return { allowed: false, reason: "online-action-without-active-flow", ...classification };
-  }
-  if (Number.isFinite(maxAgeMs) && maxAgeMs >= 0 && now - info.mtimeMs > maxAgeMs) {
-    return { allowed: false, reason: "stale-active-flow", ...classification };
   }
   return { allowed: true, reason: "active-flow", ...classification };
 }

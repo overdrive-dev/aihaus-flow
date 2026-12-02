@@ -22,7 +22,28 @@ const usage = [
 
 export const statuses = ["backlog", "todo", "doing", "review", "done"];
 
-const externalAuthorityPattern = /^(?:[-*+]\s+)?(?:\*\*)?task authority(?:\*\*)?:\s*(?:\*\*)?\s*external\b/im;
+const inactiveStatusPattern = /^[ \t]*(?:(?:[-*+]|\d+\.)[ \t]+)?[`*_]*status[`*_]*:[`*_]*[ \t]*[`*_]*(?:proposed|draft|superseded|rejected)\b/im;
+const bareStatusSectionPattern = /^###[ \t]+status[ \t]*\n+(?:[-*+][ \t]+)?[`*_]*(?:proposed|draft|superseded|rejected)\b/im;
+const externalAuthorityPattern = /^[ \t]*(?:(?:[-*+]|\d+\.)[ \t]+)?[`*_]*task authority[`*_]*:[`*_]*[ \t]*[`*_]*external\b/im;
+
+function hasActiveExternalAuthority(content) {
+  const cleaned = content
+    .replace(/^\uFEFF/, "")
+    .replace(/\r\n?/g, "\n")
+    .replace(/<!--[\s\S]*?-->/g, "")
+    .replace(/^(`{3,}|~{3,})[^\n]*\n[\s\S]*?^\1[ \t]*$/gm, "");
+  for (const h2Section of cleaned.split(/^(?=##(?!#)\s)/m)) {
+    const firstH3 = h2Section.search(/^###(?!#)\s/m);
+    const h2HeaderBody = firstH3 < 0 ? h2Section : h2Section.slice(0, firstH3);
+    if (inactiveStatusPattern.test(h2HeaderBody) || bareStatusSectionPattern.test(h2Section)) continue;
+    const subsections = firstH3 < 0 ? [h2Section] : [h2HeaderBody, ...h2Section.slice(firstH3).split(/^(?=###(?!#)\s)/m)];
+    for (const subsection of subsections) {
+      if (inactiveStatusPattern.test(subsection)) continue;
+      if (externalAuthorityPattern.test(subsection)) return true;
+    }
+  }
+  return false;
+}
 
 export async function hasExternalTaskAuthority(repo) {
   for (const name of ["decisions.md", "procedures.md"]) {
@@ -31,7 +52,7 @@ export async function hasExternalTaskAuthority(repo) {
       const info = await lstat(candidate);
       if (!info.isFile() || info.isSymbolicLink()) continue;
       await assertPathWithin({ root: repo, candidate });
-      if (externalAuthorityPattern.test(await readFile(candidate, "utf8"))) return true;
+      if (hasActiveExternalAuthority(await readFile(candidate, "utf8"))) return true;
     } catch (error) {
       if (error.code === "ENOENT") continue;
       throw error;
