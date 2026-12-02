@@ -1,0 +1,11 @@
+{
+  "name": "aihaus-lab-consumer",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "node --test eval/counter.test.mjs eval/token-window.test.mjs"
+  }
+}

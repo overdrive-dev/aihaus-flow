@@ -21,7 +21,10 @@ Discovery must:
 - resolve and verify the Git root through real paths;
 - stay inside that root and reject escaping links;
 - use local Git and filesystem evidence only;
-- exclude secret-bearing paths before reading content;
+- exclude secret-bearing paths (`.env*` except `.env.example`/`.sample`/`.template`,
+  `.pem`/`.key`/`.p8` keys, credential files, and `secrets/`/`.aws/` folders)
+  before reading content, while keeping source-code files whose names mention
+  `token` or `password` discoverable;
 - retain source path, content hash, tracked/worktree state, and reviewed commit;
 - distinguish safe facts from conflicts and memory candidates;
 - report whether authoritative evidence is sufficient for semantic synthesis;

@@ -2,7 +2,7 @@
 
 import { spawnSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { access, chmod, lstat, mkdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
+import { access, chmod, lstat, mkdir, readdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { assertPathWithin } from "./path-safety.mjs";
 
@@ -51,7 +51,7 @@ const memorySpecs = [
   },
   {
     name: "environment.md",
-    kinds: ["manifest", "lockfile", "ci", "container", "deployment"],
+    kinds: ["manifest", "lockfile", "ci", "container", "deployment", "env-template"],
     instruction: "Describe local and hosted topology plus credential locations without copying credential values.",
   },
   {
@@ -147,12 +147,13 @@ const authoritativeKinds = new Set([
   "readme",
   "test-config",
 ]);
-const applicationExtensions = new Set([
-  ".c", ".cc", ".clj", ".cljs", ".cpp", ".cs", ".dart", ".ex", ".exs",
-  ".fs", ".fsx", ".go", ".h", ".hpp", ".java", ".js", ".jsx", ".kt",
-  ".kts", ".mjs", ".php", ".py", ".rb", ".rs", ".scala", ".sh", ".sql",
-  ".svelte", ".swift", ".ts", ".tsx", ".vue",
+const codeExtensions = new Set([
+  ".c", ".cc", ".cjs", ".clj", ".cljs", ".cpp", ".cs", ".dart", ".ex", ".exs",
+  ".fs", ".fsx", ".go", ".h", ".hpp", ".java", ".js", ".jsx", ".kt", ".kts",
+  ".mjs", ".php", ".py", ".rb", ".rs", ".scala", ".svelte", ".swift", ".ts",
+  ".tsx", ".vue",
 ]);
+const applicationExtensions = new Set([...codeExtensions, ".sh", ".sql"]);
 
 async function exists(target) {
   try {
@@ -207,9 +208,10 @@ function assertNodeRuntime() {
   }
 }
 
-function git(repository, args, allowFailure = false) {
+function git(repository, args, allowFailure = false, input = undefined) {
   const result = spawnSync("git", ["-C", repository, ...args], {
     encoding: "utf8",
+    input,
     maxBuffer: 16 * 1024 * 1024,
   });
   if (result.error) throw result.error;
@@ -255,22 +257,26 @@ function isInternal(relative) {
 
 function isSensitive(relative) {
   const lower = normalize(relative).toLowerCase();
-  const base = path.posix.basename(lower);
-  const sensitiveToken = /(^|[-_.])(secret|secrets|credential|credentials|password|passwords|token|tokens|private[-_]?key|test[-_]?users?)([-_.]|$)/;
+  const segments = lower.split("/");
+  const base = segments.at(-1) ?? "";
+  const ext = path.posix.extname(base);
+  const alwaysSensitiveToken = /(^|[-_.])(secret|secrets|credential|credentials|private[-_]?keys?)([-_.]|$)/;
+  const dataSensitiveToken = /(^|[-_.])(secret|secrets|credential|credentials|password|passwords|token|tokens|private[-_]?keys?|test[-_]?users?)([-_.]|$)/;
   if (
-    lower
-      .split("/")
-      .some((segment) => sensitiveSegments.has(segment) || sensitiveToken.test(segment))
+    segments.slice(0, -1).some((segment) => sensitiveSegments.has(segment) || dataSensitiveToken.test(segment))
   ) {
     return true;
   }
-  if (base === ".env" || base.startsWith(".env.")) return true;
+  if ((base === ".env" || base.startsWith(".env.")) && !/^\.env\.(?:example|sample|template)$/.test(base)) {
+    return true;
+  }
   if ([".npmrc", ".pypirc", ".netrc", "_netrc", "kubeconfig", "auth.json"].includes(base)) {
     return true;
   }
-  if (/\.(pem|key|p12|pfx|jks|keystore|tfvars)$/.test(base)) return true;
+  if (/\.(pem|key|p8|p12|pfx|jks|keystore|tfvars)$/.test(base)) return true;
   if (/^terraform\.tfstate(?:\.|$)/.test(base)) return true;
-  return sensitiveToken.test(base);
+  if (/(?:play[-_]?store[-_]?key|service[-_]?account).*\.json$/.test(base)) return true;
+  return codeExtensions.has(ext) ? alwaysSensitiveToken.test(base) : dataSensitiveToken.test(base);
 }
 
 function stripAihausManagedBlock(text) {
@@ -326,6 +332,9 @@ function classify(relative) {
   }
   if (/^dockerfile(?:\..+)?$/.test(base) || /^(docker-)?compose(?:\..+)?\.ya?ml$/.test(base)) {
     kinds.add("container");
+  }
+  if (/^\.env\.(?:example|sample|template)$/.test(base)) {
+    kinds.add("env-template");
   }
   if (
     segments.some((segment) => ["migrations", "migration", "db-migrate", "db-migrations"].includes(segment))
@@ -463,8 +472,7 @@ async function memoryTargets(repository, sources, warnings) {
       const text = markdownText(content);
       status = templateHashes.get(spec.name) === digest(text) ? "template" : "existing";
       hasContent = status === "existing" && hasMemoryContent(text);
-      hasProvenance = /\b[0-9a-f]{7,40}\b|\bsha256:\s*[0-9a-f]{64}\b/i.test(text) &&
-        citedPaths(text).some((source) => sources.some((candidate) => candidate.path === source));
+      hasProvenance = hasSourceProvenance(text, sources);
     } else {
       warnings.push("canonical memory target is missing: " + relative);
     }
@@ -530,28 +538,137 @@ function memoryGapsFor(packet) {
     }));
 }
 
-// ponytail: bare legacy paths are tokenized and checked against Git/discovery;
+// shortcut: bare legacy paths are tokenized and checked against Git/discovery;
 // use backticks for paths containing spaces, one source per hash citation.
 const pathTokenPattern = /[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)*/g;
-const commitTokenPattern = /\b[0-9a-f]{7,40}\b/g;
+const provenanceKeywordPattern = /\b(?:review(?:ed|s)?|verified|(?<!\breverted\s+)(?:at\s+)?commit)\b/gi;
+const commitTokenPattern = /\b[0-9a-f]{7,40}\b/gi;
+const blockSplitPattern = /\n\s*\n|\n(?=\s*(?:[-*+]|\d+\.)\s)/;
 
 function citedPaths(text) {
   return [...new Set([
     ...[...text.matchAll(/`([^`\n]+)`/g)].map((match) => match[1]),
     ...(text.replace(/`[^`\n]+`/g, " ").match(pathTokenPattern) ?? []),
   ].map((token) => normalize(token).replace(/:\d+(?:-\d+)?$/, "").replace(/\.+$/, ""))
-    .filter((token) => token && !path.posix.isAbsolute(token) && !token.split("/").includes("..")))];
+    .filter((token) =>
+      token &&
+      !token.includes("*") &&
+      !token.includes("?") &&
+      !path.posix.isAbsolute(token) &&
+      !token.split("/").includes("..")
+    ))];
+}
+
+function extractProvenanceTokens(text) {
+  const withoutSha256 = text
+    .replace(/\r\n?/g, "\n")
+    .replace(/\bsha256:\s*[0-9a-f]{64}\b/gi, " ")
+    .replace(/\(\s*reverted\b[^)\n]*\)?/gi, " ");
+  const tokens = new Set();
+  for (const segment of withoutSha256.split(/\n\s*\n|\n(?=\s*(?:#{1,6}\s|(?:[-*+]|\d+\.)\s))/)) {
+    for (const match of segment.matchAll(provenanceKeywordPattern)) {
+      const clause = segment.slice(match.index, match.index + 160);
+      for (const token of clause.match(commitTokenPattern) ?? []) {
+        tokens.add(token.toLowerCase());
+      }
+    }
+  }
+  return [...tokens];
+}
+
+function hasSourceProvenance(text, sources) {
+  return (extractProvenanceTokens(text).length > 0 || /\bsha256:\s*[0-9a-f]{64}\b/i.test(text)) &&
+    citedPaths(text).some((source) => sources.some((candidate) => candidate.path === source));
+}
+
+function primeCommitCache(repository, tokens, cache) {
+  const pending = [...new Set(tokens)].filter((token) => !cache.has(token));
+  if (pending.length === 0) return;
+  const input = pending.map((token) => `${token}^{commit}`).join("\n") + "\n";
+  const output = git(repository, ["cat-file", "--batch-check=%(objectname) %(objecttype)"], true, input);
+  const lines = output ? output.trimEnd().split(/\r?\n/) : [];
+  for (const [index, token] of pending.entries()) {
+    const match = /^([0-9a-f]{40}) commit$/i.exec((lines[index] ?? "").trim());
+    cache.set(token, match ? match[1].toLowerCase() : null);
+  }
 }
 
 function citedCommits(repository, text, cache) {
-  const commits = [];
-  for (const token of new Set(text.match(commitTokenPattern) ?? [])) {
-    if (!cache.has(token)) {
-      cache.set(token, git(repository, ["rev-parse", "--verify", "--quiet", token + "^{commit}"], true)?.trim());
+  const tokens = extractProvenanceTokens(text);
+  primeCommitCache(repository, tokens, cache);
+  return [...new Set(tokens.map((token) => cache.get(token)).filter(Boolean))];
+}
+
+function blockDeclaredSources(block, knownPaths) {
+  const declared = [...block.matchAll(/\bsource:\s*(?:`([^`]+)`|([^\s(),;]+))/gi)]
+    .map((match) => normalize(match[1] ?? match[2]).replace(/:\d+(?:-\d+)?$/, "").replace(/\.+$/, ""));
+  return [...new Set([...citedPaths(block).filter((source) => knownPaths.has(source)), ...declared])]
+    .filter((source) =>
+      source &&
+      !source.includes("*") &&
+      !source.includes("?") &&
+      !isInternal(source) &&
+      !isSensitive(source) &&
+      !source.split("/").includes("..") &&
+      !path.isAbsolute(source)
+    );
+}
+
+async function topicMemoryPages(repository, sources, canonicalPaths) {
+  const projectRoot = path.join(repository, ".aihaus", "memory", "project");
+  await assertPathWithin({ root: repository, candidate: projectRoot });
+  const rootInfo = await lstat(projectRoot).catch((error) => {
+    if (error.code === "ENOENT") return null;
+    throw error;
+  });
+  if (!rootInfo || !rootInfo.isDirectory() || rootInfo.isSymbolicLink()) return [];
+
+  const files = [];
+  const rootEntries = (await readdir(projectRoot)).sort((left, right) => left.localeCompare(right));
+  for (const name of rootEntries) {
+    if (name.startsWith(".")) continue;
+    const candidate = path.join(projectRoot, name);
+    const info = await lstat(candidate).catch((error) => {
+      if (error.code === "ENOENT") return null;
+      throw error;
+    });
+    if (!info || info.isSymbolicLink()) continue;
+    await assertPathWithin({ root: repository, candidate });
+    if (info.isFile()) {
+      if (!name.toLowerCase().endsWith(".md") || name.toLowerCase() === "readme.md") continue;
+      const relative = `.aihaus/memory/project/${name}`;
+      if (!canonicalPaths.has(relative)) files.push({ relative, file: candidate, size: info.size });
+    } else if (info.isDirectory()) {
+      const subEntries = (await readdir(candidate)).sort((left, right) => left.localeCompare(right));
+      for (const subName of subEntries) {
+        if (subName.startsWith(".") || !subName.toLowerCase().endsWith(".md") || subName.toLowerCase() === "readme.md") continue;
+        const subCandidate = path.join(candidate, subName);
+        const subInfo = await lstat(subCandidate).catch((error) => {
+          if (error.code === "ENOENT") return null;
+          throw error;
+        });
+        if (!subInfo || !subInfo.isFile() || subInfo.isSymbolicLink()) continue;
+        await assertPathWithin({ root: repository, candidate: subCandidate });
+        const relative = `.aihaus/memory/project/${name}/${subName}`;
+        if (!canonicalPaths.has(relative)) files.push({ relative, file: subCandidate, size: subInfo.size });
+      }
     }
-    if (cache.get(token)) commits.push(cache.get(token));
   }
-  return [...new Set(commits)];
+
+  const pages = [];
+  for (const { relative, file, size } of files) {
+    if (size > maximumHashedBytes) continue;
+    const text = markdownText(await readFile(file));
+    pages.push({
+      target: {
+        path: relative,
+        hasContent: hasMemoryContent(text),
+        hasProvenance: hasSourceProvenance(text, sources),
+      },
+      text,
+    });
+  }
+  return pages;
 }
 
 async function staleClaimsFor(repository, packet) {
@@ -559,14 +676,27 @@ async function staleClaimsFor(repository, packet) {
   const commitCache = new Map();
   const reviewCache = new Map();
   const currentSources = new Map(packet.sources.map((source) => [source.path, source]));
+  const canonicalPaths = new Set(packet.memoryTargets.map((target) => target.path));
+  const pages = [];
+  const allTokens = [];
   for (const target of packet.memoryTargets) {
     if (target.status !== "existing") continue;
     const file = path.join(repository, ...target.path.split("/"));
     await assertPathWithin({ root: repository, candidate: file });
     const text = markdownText(await readFile(file));
-    const pageCommits = citedCommits(repository, text, commitCache);
+    allTokens.push(...extractProvenanceTokens(text));
+    pages.push({ target, text });
+  }
+  for (const page of await topicMemoryPages(repository, packet.sources, canonicalPaths)) {
+    allTokens.push(...extractProvenanceTokens(page.text));
+    pages.push(page);
+  }
+  primeCommitCache(repository, allTokens, commitCache);
+
+  for (const { target, text } of pages) {
+    const allPageCommits = citedCommits(repository, text, commitCache);
     const knownPaths = new Set(currentSources.keys());
-    for (const reviewed of pageCommits) {
+    for (const reviewed of allPageCommits) {
       if (!reviewCache.has(reviewed)) {
         reviewCache.set(reviewed, {
           paths: new Set(gitPaths(repository, ["ls-tree", "-r", "--name-only", "-z", reviewed], true)),
@@ -575,17 +705,31 @@ async function staleClaimsFor(repository, packet) {
       }
       for (const source of reviewCache.get(reviewed).paths) knownPaths.add(source);
     }
+    const firstSectionIndex = text.search(/^##\s+/m);
+    const preambleText = firstSectionIndex < 0 ? text : text.slice(0, firstSectionIndex);
+    const preambleBlocks = preambleText.split(blockSplitPattern);
+    const blocks = text.split(blockSplitPattern);
+    const pageLevelCommits = new Set();
+    for (const block of preambleBlocks) {
+      if (
+        !/^\s*(?:[-*+]|\d+\.)\s/.test(block) &&
+        blockDeclaredSources(block, knownPaths).length === 0 &&
+        !/\bsource:\s*\S/i.test(block) &&
+        !citedPaths(block).some((token) => isSensitive(token) || isInternal(token)) &&
+        ![...block.matchAll(/`([^`\n]+)`/g)].some(([, token]) => !/^[0-9a-f]{7,40}$/i.test(token.trim()))
+      ) {
+        for (const commit of citedCommits(repository, block, commitCache)) pageLevelCommits.add(commit);
+      }
+    }
+    const pageCommits = [...pageLevelCommits];
     const reported = new Set();
     const report = (source, reason, reviewed) => {
       if (reported.has(source)) return;
       reported.add(source);
       claims.push({ page: target.path, ...(source ? { source } : {}), ...(reviewed ? { reviewed } : {}), reason });
     };
-    for (const block of text.split(/\n\s*\n|\n(?=\s*(?:[-*+] |\d+\. ))/)) {
-      const declared = [...block.matchAll(/\bsource:\s*(?:`([^`]+)`|([^\s(),;]+))/gi)]
-        .map((match) => normalize(match[1] ?? match[2]).replace(/:\d+(?:-\d+)?$/, "").replace(/\.+$/, ""));
-      const sources = [...new Set([...citedPaths(block).filter((source) => knownPaths.has(source)), ...declared])]
-        .filter((source) => !isInternal(source) && !isSensitive(source) && !source.split("/").includes("..") && !path.isAbsolute(source));
+    for (const block of blocks) {
+      const sources = blockDeclaredSources(block, knownPaths);
       const ownCommits = citedCommits(repository, block, commitCache);
       const reviewedCommits = ownCommits.length ? ownCommits : pageCommits;
       const ambiguous = !ownCommits.length && pageCommits.length > 1;
@@ -599,7 +743,7 @@ async function staleClaimsFor(repository, packet) {
           }
           continue;
         }
-        if (!reviewedCommits.length || /\b(?:worktree|untracked)\b/.test(block)) {
+        if (!reviewedCommits.length || /\(\s*(?:worktree|untracked)\b/i.test(block)) {
           report(source, "missing-review-provenance");
           continue;
         }
@@ -636,55 +780,78 @@ async function discover(repository) {
     .map((relative) => ({ path: relative, reason: "sensitive-path" }));
   const sources = [];
   const sourceText = new Map();
+  const checkedDirectories = new Map([[repository, Promise.resolve()]]);
+  const ensureParentWithin = (file) => {
+    const dir = path.dirname(file);
+    if (!checkedDirectories.has(dir)) {
+      checkedDirectories.set(dir, assertPathWithin({ root: repository, candidate: dir, allowRoot: true }));
+    }
+    return checkedDirectories.get(dir);
+  };
 
+  const candidates = [];
   for (const relative of safePaths) {
     if (hostAdapterPaths.has(normalize(relative))) {
       excluded.push({ path: relative, reason: "host-skill-adapter" });
       continue;
     }
     const kinds = classify(relative);
-    if (kinds.length === 0) continue;
-    const file = path.join(repository, ...relative.split("/"));
-    await assertPathWithin({ root: repository, candidate: file });
-    let info;
-    try {
-      info = await lstat(file);
-    } catch (error) {
-      if (error.code === "ENOENT") {
-        excluded.push({ path: relative, reason: "missing-worktree" });
+    if (kinds.length > 0) candidates.push({ relative, kinds });
+  }
+
+  const batchSize = 64;
+  for (let offset = 0; offset < candidates.length; offset += batchSize) {
+    const batch = candidates.slice(offset, offset + batchSize);
+    const outcomes = await Promise.all(batch.map(async ({ relative, kinds }) => {
+      const file = path.join(repository, ...relative.split("/"));
+      await ensureParentWithin(file);
+      let info;
+      try {
+        info = await lstat(file);
+      } catch (error) {
+        if (error.code === "ENOENT") return { excluded: { path: relative, reason: "missing-worktree" } };
+        throw error;
+      }
+      if (info.isSymbolicLink()) return { excluded: { path: relative, reason: "symbolic-link" } };
+      if (!info.isFile()) return null;
+      let sha256 = null;
+      let text = null;
+      let warning = null;
+      if (info.size <= maximumHashedBytes) {
+        const content = await readFile(file);
+        text = content.toString("utf8");
+        if (isGeneratedAihausAdapter(relative, text)) {
+          return { excluded: { path: relative, reason: "aihaus-managed-adapter" } };
+        }
+        sha256 = digest(content);
+      } else {
+        warning = "source exceeds hash limit and was not read: " + relative;
+      }
+      return {
+        source: {
+          path: relative,
+          kinds,
+          bytes: info.size,
+          sha256,
+          tracked: tracked.has(relative),
+          revision: tracked.has(relative)
+            ? !commit || changed.has(relative) ? "worktree" : commit
+            : "untracked",
+        },
+        text,
+        warning,
+      };
+    }));
+    for (const outcome of outcomes) {
+      if (!outcome) continue;
+      if (outcome.excluded) {
+        excluded.push(outcome.excluded);
         continue;
       }
-      throw error;
+      if (outcome.warning) warnings.push(outcome.warning);
+      if (outcome.text !== null) sourceText.set(outcome.source.path, outcome.text);
+      sources.push(outcome.source);
     }
-    if (info.isSymbolicLink()) {
-      excluded.push({ path: relative, reason: "symbolic-link" });
-      continue;
-    }
-    if (!info.isFile()) continue;
-    let content = null;
-    let sha256 = null;
-    if (info.size <= maximumHashedBytes) {
-      content = await readFile(file);
-      const text = content.toString("utf8");
-      if (isGeneratedAihausAdapter(relative, text)) {
-        excluded.push({ path: relative, reason: "aihaus-managed-adapter" });
-        continue;
-      }
-      sha256 = digest(content);
-      sourceText.set(relative, text);
-    } else {
-      warnings.push("source exceeds hash limit and was not read: " + relative);
-    }
-    sources.push({
-      path: relative,
-      kinds,
-      bytes: info.size,
-      sha256,
-      tracked: tracked.has(relative),
-      revision: tracked.has(relative)
-        ? !commit || changed.has(relative) ? "worktree" : commit
-        : "untracked",
-    });
   }
 
   sources.sort((left, right) => left.path.localeCompare(right.path));
@@ -915,7 +1082,7 @@ async function main() {
           `${message} ${candidates.map(({ source, value }) => `${source}=${JSON.stringify(value)}`).join(", ")}`)],
         ["warning", result.warnings],
         ["gap", memoryGaps.map((item) => `${item.target}: ${item.reason}`)],
-        ["stale claim", staleClaims.map((item) => `${item.page}: ${item.reason}`)],
+        ["stale claim", staleClaims.map((item) => `${item.page}${item.source ? ` (${item.source})` : ""}: ${item.reason}`)],
       ]) {
         for (const item of items.slice(0, 5)) {
           process.stdout.write(`${label}: ${item.replace(/[\r\n]+/g, " ")}\n`);

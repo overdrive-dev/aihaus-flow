@@ -101,15 +101,18 @@ and stale claims. Review commits belong to individual claims; worktree/untracked
 claims use source hashes. Ambiguous legacy citations require review instead of
 using the newest page citation to validate older claims. These checks detect
 known gaps, not semantic correctness, acceptance, or instruction compliance.
-The designated writer preserves manual/history text while adding verified
-replacements and marking obsolete claims. Conflicting business decisions stay
-unresolved until an authoritative source or owner resolves them.
+The designated writer preserves manual/history text while replacing superseded
+rules in place, retiring expired one-off exceptions, and splitting overgrown
+runbooks into topic pages under `.aihaus/memory/project/` indexed in
+`README.md`. Conflicting business decisions stay unresolved until an
+authoritative source or owner resolves them.
 
 Project Markdown and task files are authoritative. `.aihaus/state/` contains
 only rebuildable discovery and tool state. Deleting generated state must not
 erase rules, decisions, knowledge, or task history. Task status is the Markdown
 file's folder under `.aihaus/memory/kanban/`, unless an accepted project decision
-names an external tracker as task authority (see Delegation below).
+names an external tracker as task authority (`Task authority: external` disables
+`task.mjs` writes and empty kanban folder creation; see Delegation below).
 
 A transition to done requires a valid PASS evidence document inside the
 repository that covers exactly the checked acceptance criteria and resolved

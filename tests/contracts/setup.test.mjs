@@ -758,3 +758,41 @@ test("setup rejects non-regular memory seeds before writing", async () => {
     }
   }
 });
+
+test("setup stays idempotent on CRLF checkouts, warns on gitignored host skills, and skips empty kanban folders for external trackers", async () => {
+  const temp = await mkdtemp(path.join(os.tmpdir(), "aihaus-setup-crlf-ignore-"));
+  try {
+    run("git", ["init", "-b", "main"], temp);
+    await writeFile(path.join(temp, "AGENTS.md"), "# Team rules\r\n", "utf8");
+    await writeFile(path.join(temp, ".gitignore"), "/.claude/skills/\r\n", "utf8");
+    await mkdir(path.join(temp, ".aihaus", "memory", "project"), { recursive: true });
+    await writeFile(
+      path.join(temp, ".aihaus", "memory", "project", "decisions.md"),
+      "# Decisions\r\n\r\n- **Task authority:** external (Linear)\r\n",
+      "utf8",
+    );
+
+    const installed = JSON.parse(run(process.execPath, [setup, "--target", temp, "--json"], temp).stdout);
+    assert.equal(installed.ok, true);
+    assert.equal(installed.verification.ok, true);
+    assert.deepEqual(installed.createdDirectories, [".aihaus/state"]);
+    assert.ok(installed.instructionWarnings.some((item) => item.path === ".claude/skills/aih-refresh/SKILL.md"));
+    assert.ok(installed.warnings.some((item) => item.includes(".claude/skills/aih-refresh/SKILL.md is ignored by Git")));
+
+    const agentsBody = await readFile(path.join(temp, "AGENTS.md"), "utf8");
+    assert.ok(agentsBody.includes("\r\n"), "CRLF host file must preserve CRLF line endings");
+    assert.equal(agentsBody.replace(/\r\n/g, "").includes("\n"), false, "CRLF host file must not gain mixed LF endings");
+
+    const mapPath = path.join(temp, ".aihaus", "MAP.md");
+    await writeFile(mapPath, (await readFile(mapPath, "utf8")).replace(/\r?\n/g, "\r\n"), "utf8");
+    const check = JSON.parse(run(process.execPath, [setup, "--target", temp, "--check", "--json"], temp).stdout);
+    assert.equal(check.changesRequired, false);
+    assert.equal(check.verification.ok, true);
+    assert.deepEqual(check.wouldRefresh, []);
+    assert.deepEqual(check.wouldCreateDirectories, []);
+    assert.equal(check.adapters["AGENTS.md"], "unchanged");
+    assert.equal(check.adapters[".gitignore"], "unchanged");
+  } finally {
+    await rm(temp, { recursive: true, force: true });
+  }
+});

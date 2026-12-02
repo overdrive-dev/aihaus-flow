@@ -89,13 +89,13 @@ tag you are installing, not the copy from `main`.
 
 ## Set up from a GitHub Release
 
-Current published release (`v1.17.0`):
+Current published release (`v1.18.0`):
 
 ```bash
-npm exec --yes --package=https://github.com/overdrive-dev/aihaus-flow/releases/download/v1.17.0/aihaus-flow-v1.17.0.tgz -- aihaus init --target . --json
+npm exec --yes --package=https://github.com/overdrive-dev/aihaus-flow/releases/download/v1.18.0/aihaus-flow-v1.18.0.tgz -- aihaus init --target . --json
 ```
 
-For another release, replace both occurrences of `v1.17.0` with the same tag.
+For another release, replace both occurrences of `v1.18.0` with the same tag.
 
 This is the go-to command for both the first setup and later updates. npm keeps
 the executable package in its cache; aihaus itself is installed as ordinary
@@ -411,9 +411,12 @@ turn one on (Working style in the harness). Whatever it chooses:
 
 - A behavior change gets a review in a separate context, by the profile's
   reviewer or one you name, preferably from another model family when one is
-  available. A covered, low-risk mechanical edit needs none. Only you can skip
-  a review, by asking in the request; the result is then reported as
-  unreviewed.
+  available. When the reviewer runs in a shell-less read-only mode, the
+  orchestrator or verifier supplies candidate diffs and verified check logs. A
+  covered, low-risk mechanical edit needs none. Only you can skip a review, by
+  asking in the request; the result is then reported as unreviewed. A receipt
+  remains valid across a clean rebase, cherry-pick batch, or authorized
+  mechanical release commit proven equivalent on owned product files.
 - The agent does not stop to confirm its assumptions. It records each decision
   it assumed on an ambiguous requirement that changes what users or callers can
   observe, the reviewer checks them against your request, and the result lists
@@ -422,8 +425,10 @@ turn one on (Working style in the harness). Whatever it chooses:
 - When a planner's spec drives parallel executors, the spec is reviewed before
   dispatch, the full suite runs after the packets, and the candidate gets a
   final review.
-- Review fixes run in a fresh context, not in the session that wrote the code,
-  and rechecks follow `adversarial-review.md`.
+- Review fixes run in a fresh context, not in the session that wrote the code
+  (a purely mechanical one-line fix with no new logic may be applied with
+  affected checks rerun and a diff recheck), and rechecks follow
+  `adversarial-review.md`.
 - The task runs end to end. It stops only for a business-rule question, a
   reached limit, a safety pause, or before the first remote write without
   authorization.
@@ -537,9 +542,12 @@ blocks, or in marked host skills) follow the runbook in
 [INSTALL-VIA-LLM.md](INSTALL-VIA-LLM.md). Move local routes and runbooks into
 project memory (`.aihaus/memory/project/`) before updating, because package-owned
 files are replaced. Any update removes `.aihaus/INIT.md` when it exists, even if
-customized; `--check` lists it in `wouldRemove`, so copy it first. When an
-accepted project decision names an external tracker as task authority, the file
-kanban is inactive even though setup still creates its empty folders.
+customized; `--check` lists it in `wouldRemove`, so copy it first. Setup also
+reports `instructionWarnings` when `.gitignore` excludes a host skill from Git
+so worktrees and clones do not silently miss it. When an accepted project
+decision records `Task authority: external` in `decisions.md` or
+`procedures.md`, setup skips recreating empty `memory/kanban/*` folders and
+`task.mjs` rejects write commands so agents cannot create shadow file tasks.
 
 ## Install from source
 

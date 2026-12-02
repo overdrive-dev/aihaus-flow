@@ -123,7 +123,8 @@ async function reset() {
 
 async function verify() {
   await assertNestedRepository();
-  const checks = run(process.execPath, ["--test", "eval/counter.test.mjs"], { cwd: projectRoot });
+  const evalFiles = ["eval/counter.test.mjs", "eval/token-window.test.mjs"];
+  const checks = run(process.execPath, ["--test", ...evalFiles], { cwd: projectRoot });
   const required = [
     ".aihaus/MAP.md",
     ".aihaus/contracts/harness.md",
@@ -139,7 +140,7 @@ async function verify() {
   return {
     ok: true,
     projectRoot,
-    command: `${process.execPath} --test eval/counter.test.mjs`,
+    command: `${process.execPath} --test ${evalFiles.join(" ")}`,
     exit_code: checks.status,
   };
 }

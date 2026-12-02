@@ -1,4 +1,5 @@
 # aihaus lab consumer
 
-A deliberately small dependency-free application used to verify local package
-installation, reset safety, task guidance, and external acceptance evidence.
+A dependency-free counter and token-window quota fixture used to verify local
+package installation, reset safety, manifest/ADR discovery, sibling-caller
+reuse, secret-vs-code filtering, and external acceptance evidence.

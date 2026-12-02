@@ -17,7 +17,10 @@ Treat one active implementation task as the ownership unit for one worktree,
 branch, and reviewable change. The task may span product layers when they serve
 the same outcome. Split unrelated outcomes and independently deliverable epic
 children into separate tasks and worktrees. A coordination-only parent task
-tracks dependencies and does not own a product diff.
+tracks dependencies and does not own a product diff. When full-suite cost
+justifies batching, an authorized orchestrator may integrate multiple
+individually reviewed commits together in a batch branch or PR after proving
+each commit's patch equivalence on its owned files.
 
 ## Context check and resumption
 
@@ -29,12 +32,13 @@ sources change:
 2. Read applicable repository instructions for the owned paths. Respect the
    host's instruction precedence and directory scope, including overrides and
    path-specific rules; a discovery index is not an instruction loader.
-3. Run `node .aihaus/tools/refresh.mjs --repo . --status` for a short summary.
-   If the packet is missing or stale, rebuild it by running the same command
-   without `--status`, then check status again. Add `--json` only when this
-   task depends on a conflict, warning, gap, or stale claim that the summary
-   names or cuts short. This updates disposable state, not
-   accepted project memory.
+3. Run `node .aihaus/tools/refresh.mjs --repo . --status` for a short summary
+   when memory readiness or source freshness is unknown. Rebuild the discovery
+   packet (running `refresh.mjs` without `--status`) only when initializing or
+   synthesizing project memory under `REFRESH.md`, not on routine code tasks or
+   disposable worktrees. Add `--json` only when this task depends on a conflict,
+   warning, gap, or stale claim that the summary names or cuts short. This
+   updates disposable state, not accepted project memory.
 4. Use `memory/project/README.md` to choose pages. Search relevant rule IDs,
    domain terms, and file paths, then read the matching entries and their
    sources. Load the selected room and role, not the entire memory archive.
@@ -112,10 +116,15 @@ who reviewed, and the profile used.
   before completion or integration; a covered, low-risk mechanical edit on the
   feature room's quick path needs none. The profile's reviewer, or the reviewer
   the user names, runs it, preferably from another model family when one is
-  available. Only the user's request skips a required pass: the agent reports
-  the result as unreviewed and names each skipped pass, and a skipped pass
-  satisfies no Autonomy condition, while a valid receipt for the unchanged
-  candidate SHA still does.
+  available. When the reviewer runs in a read-only mode without shell execution,
+  the orchestrator or a separate verifier runs the deterministic checks on a
+  clean checkout or export of the candidate SHA and supplies the diff,
+  snapshots, and command logs with exit codes. Only the user's request skips a
+  required pass: the agent reports the result as unreviewed and names each
+  skipped pass, and a skipped pass satisfies no Autonomy condition, while a
+  valid receipt for the unchanged candidate SHA (or a rebased/cherry-picked
+  commit proven equivalent on owned product files, with only authorized
+  mechanical release files changed) still does.
 - Assumed decisions. A requirement resolved silently passes its own tests, and
   a spec spreads that choice to every executor, so assumed decisions are
   written down; they are not a stop. Record on the task each decision assumed
@@ -138,13 +147,15 @@ who reviewed, and the profile used.
 - Review fixes run in a fresh context (an executor or a new session briefed with
   the candidate diff and the findings), never by resuming the authoring session;
   continuing the author's conversation, by message or as a fork, counts as
-  resuming. A fix and its recheck may run in the same host run. A spec amended
-  after its review, by anyone, needs a new spec review within the same cycle
-  limit. Spec and fix cycles recorded on the task count across runs against
-  their limits (`roles/orchestrator.md` step 8): the session passes them into
-  each run, the designated writer records each new cycle, and past a limit the
-  affected work pauses until the user directs otherwise. Spec reviews, their
-  verdict receipts, and rechecks follow `adversarial-review.md`.
+  resuming. A purely mechanical one-line fix with no new logic may be applied by
+  the orchestrator with affected checks rerun and a diff recheck. A fix and its
+  recheck may run in the same host run. A spec amended after its review, by
+  anyone, needs a new spec review within the same cycle limit. Spec and fix
+  cycles recorded on the task count across runs against their limits
+  (`roles/orchestrator.md` step 8): the session passes them into each run, the
+  designated writer records each new cycle, and past a limit the affected work
+  pauses until the user directs otherwise. Spec reviews, their verdict receipts,
+  and rechecks follow `adversarial-review.md`.
 - End to end. A task runs to completion and stops only for a business-rule
   question, a reached limit, a pause under `roles/orchestrator.md` step 8 or
   `ops-safety.md`, a step that outlasts the host's agent limits, or before the
@@ -159,8 +170,10 @@ rely on summaries and `tools/scope-check.mjs`.
 Keep task status in its kanban folder unless an accepted project decision names
 an external tracker as task authority. That decision states where the task,
 acceptance criteria, status writer, business-rule questions, and evidence live;
-the file kanban is then inactive even if setup recreates its empty folders, and
-the evidence contract still applies.
+recording `Task authority: external` in `memory/project/decisions.md` (or
+`procedures.md`) deactivates `tools/task.mjs` write commands and stops setup
+from recreating or requiring empty kanban folders, while the evidence contract
+still applies.
 
 The orchestrator or a designated intake worktree is the single writer for task
 ingestion, status transitions, and shared memory promotion. Implementers own
