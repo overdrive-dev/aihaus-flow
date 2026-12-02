@@ -563,7 +563,7 @@ function extractProvenanceTokens(text) {
   const withoutSha256 = text
     .replace(/\r\n?/g, "\n")
     .replace(/\bsha256:\s*[0-9a-f]{64}\b/gi, " ")
-    .replace(/\(\s*reverted\b[^)]*\)?/gi, " ");
+    .replace(/\(\s*reverted\b[^)\n]*\)?/gi, " ");
   const tokens = new Set();
   for (const segment of withoutSha256.split(/\n\s*\n|\n(?=\s*(?:#{1,6}\s|(?:[-*+]|\d+\.)\s))/)) {
     for (const match of segment.matchAll(provenanceKeywordPattern)) {

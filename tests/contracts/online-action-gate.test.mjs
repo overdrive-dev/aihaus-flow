@@ -130,6 +130,11 @@ test("anchors gh merge/release at command boundaries and supports gh global opti
     ]) {
       assert.deepEqual(classifyOnlineAction(command), { online: true, kind: "github-release" }, command);
     }
+
+    const start = performance.now();
+    assert.equal(classifyOnlineAction("gh " + "--repo=owner/repo ".repeat(100) + "pr view 42").online, false);
+    assert.equal(classifyOnlineAction("git " + "--git-dir=.git ".repeat(100) + "status").online, false);
+    assert.ok(performance.now() - start < 200, "long option lists must evaluate in linear time");
   } finally {
     await rm(repo, { recursive: true, force: true });
   }

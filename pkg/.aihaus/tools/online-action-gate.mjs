@@ -11,8 +11,10 @@ const DEFAULT_MAX_AGE_MS = 12 * 60 * 60 * 1000;
 
 const COMMAND_BOUNDARY = String.raw`(?:^|[\n;&|(\x60])\s*`;
 const GIT_VALUE = String.raw`(?:"[^"]*"|'[^']*'|\S+)`;
-const GIT_OPTION = String.raw`(?:-[Cc]\s+${GIT_VALUE}|--(?:git-dir|work-tree|namespace|exec-path|config-env)(?:=|\s+)${GIT_VALUE}|--?[\w-]+(?:=${GIT_VALUE})?)`;
-const GH_OPTION = String.raw`(?:-[RH]\s*${GIT_VALUE}|--(?:repo|hostname)(?:=|\s+)${GIT_VALUE}|--?[\w-]+(?:=${GIT_VALUE})?)`;
+const GIT_SPACE_OPT = String.raw`(?:-[Cc]|--(?:git-dir|work-tree|namespace|exec-path|config-env))`;
+const GIT_OPTION = String.raw`(?:${GIT_SPACE_OPT}\s+${GIT_VALUE}|(?!${GIT_SPACE_OPT}\s)-[\w-]+(?:=${GIT_VALUE})?)`;
+const GH_SPACE_OPT = String.raw`--(?:repo|hostname)`;
+const GH_OPTION = String.raw`(?:-[RH](?:\s+${GIT_VALUE}|\S+)|${GH_SPACE_OPT}\s+${GIT_VALUE}|(?!-[RH](?:\s|$|\S)|${GH_SPACE_OPT}\s)-[\w-]+(?:=${GIT_VALUE})?)`;
 
 const ONLINE_PATTERNS = [
   { kind: "git-push", pattern: new RegExp(String.raw`${COMMAND_BOUNDARY}git(?:\s+${GIT_OPTION})*\s+push\b`, "i") },
