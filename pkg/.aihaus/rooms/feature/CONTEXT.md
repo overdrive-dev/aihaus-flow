@@ -27,8 +27,8 @@ unless an accepted project rule requires a full task for every change. Run the
 checks that cover the edit, then log it with one call:
 `node .aihaus/tools/task.mjs log --title <what changed> --text <changed files; each command with its exit code; assumed decisions; what was skipped>`.
 Report the same in the result. A delegated executor returns that text to the
-task writer instead of logging it. With an accepted external tracker, log it
-where that decision says. An edit that turns out not to be covered, low-risk, and
+task writer instead of logging it. With an accepted external tracker, log it where that decision says (`Task
+authority: external` disables `task.mjs` write commands). An edit that turns out not to be covered, low-risk, and
 mechanical leaves the quick path: create the task and follow the Path. Auth,
 payments, destructive actions, schema migrations, secrets, and production work
 never qualify as quick.

@@ -471,3 +471,25 @@ test("question and answer replace hard-linked task files without touching other 
     await rm(outside, { recursive: true, force: true });
   }
 }));
+
+test("Task authority: external blocks write commands while keeping list read-only", () => withRepo("aihaus-task-external-", async (temp, tool) => {
+  await writeFile(
+    path.join(temp, ".aihaus", "memory", "project", "decisions.md"),
+    "# Decisions\n\n## ADR-LINEAR-ONLY\n\n- **Status:** accepted\n- **Task authority:** external (Linear)\n",
+    "utf8",
+  );
+  assert.deepEqual(JSON.parse(run(process.execPath, [tool, "list", "--json"], temp).stdout), { ok: true, tasks: [] });
+  for (const args of [
+    ["create", "--title", "Shadow task", "--room", "feature"],
+    ["log", "--title", "Quick edit", "--text", "src/a.mjs; node --test: exit 0"],
+    ["move", "T-any", "doing"],
+    ["question", "T-any", "--text", "Allowed?"],
+    ["answer", "T-any", "--question", "Q-123456", "--text", "Yes", "--draft-rule", "Rule"],
+  ]) {
+    const failed = runFailure(process.execPath, [tool, ...args], temp);
+    assert.match(JSON.parse(failed.stderr).error, /file kanban is inactive \(Task authority: external\)/);
+  }
+  for (const status of ["backlog", "todo", "doing", "review", "done"]) {
+    assert.deepEqual(await readdir(path.join(temp, ".aihaus", "memory", "kanban", status)), []);
+  }
+}));

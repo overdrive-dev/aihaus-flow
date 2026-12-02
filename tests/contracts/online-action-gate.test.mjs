@@ -12,6 +12,8 @@ test("classifies local checks separately from online mutation", () => {
   assert.equal(classifyOnlineAction("node --test").online, false);
   assert.equal(classifyOnlineAction("git status --short").online, false);
   assert.equal(classifyOnlineAction("git push origin main").kind, "git-push");
+  assert.equal(classifyOnlineAction("gh pr merge 42 --squash").kind, "github-merge");
+  assert.equal(classifyOnlineAction("gh pr view 42").online, false);
   assert.equal(classifyOnlineAction("kubectl apply -f deploy.yml").online, true);
 });
 
@@ -71,6 +73,19 @@ test("allows online actions when the deterministic sentinel exists", async () =>
     const result = await evaluateOnlineAction({ command: "gh release create v1.0.0", repo });
     assert.equal(result.allowed, true);
     assert.equal(result.reason, "active-flow");
+
+    const stale = await evaluateOnlineAction({
+      command: "gh pr merge 42 --merge",
+      repo,
+      now: Date.now() + 13 * 60 * 60 * 1000,
+    });
+    assert.equal(stale.allowed, false);
+    assert.equal(stale.reason, "stale-active-flow");
+
+    await writeFile(path.join(state, "active-flow"), "   \n");
+    const empty = await evaluateOnlineAction({ command: "git push origin dev", repo });
+    assert.equal(empty.allowed, false);
+    assert.equal(empty.reason, "online-action-without-active-flow");
   } finally {
     await rm(repo, { recursive: true, force: true });
   }

@@ -9,10 +9,13 @@ Read-only/local work may proceed when the repository contract covers it.
 Staging, production, destructive, or secret-touching actions require explicit
 human approval and the appropriate external containment.
 
-`tools/online-action-gate.mjs` blocks recognized promotion commands outside an
-active flow when a host adapter invokes it. The orchestrator or designated
-writer creates `.aihaus/state/active-flow` only after the required human
-approval and removes it when the flow ends; it records intent, not approval, so
-the gate stays advisory. This tool, hooks, and instruction files are not a
-sandbox or privilege boundary. Least-privilege credentials, environment
-isolation, and provider controls remain mandatory.
+`tools/online-action-gate.mjs` blocks recognized promotion commands (including
+`git push` and `gh pr merge`) outside a fresh active flow when a host adapter
+invokes it. The orchestrator or designated writer creates
+`.aihaus/state/active-flow` with a non-empty flow identifier only after the
+required human approval and removes it when the flow ends; empty or stale
+(`> 12h`) sentinels are rejected so an uncleaned file does not leave the gate
+open indefinitely. It records intent, not approval, so the gate stays advisory.
+This tool, hooks, and instruction files are not a sandbox or privilege boundary.
+Least-privilege credentials, environment isolation, and provider controls remain
+mandatory.

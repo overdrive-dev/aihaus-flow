@@ -1,5 +1,41 @@
 # Changelog
 
+## 1.18.0 - 2026-12-02
+
+Field-scale speed, Windows/worktree resilience, and external-tracker enforcement.
+
+- `refresh.mjs` caches directory containment checks, reads candidate files in
+  bounded parallel batches, and resolves provenance commits through a single
+  `git cat-file --batch-check` call instead of per-token Git spawns.
+- `refresh.mjs --status` includes the cited `(source)` on each `stale claim:`
+  line, scopes inline review commits to their own claim blocks instead of
+  turning sibling page-level claims ambiguous, ignores glob wildcards in cited
+  paths, excludes `.p8` key files, and keeps `.env.example`/`.sample`/`.template`
+  plus application code files naming `token` or `password` discoverable.
+- The harness context check no longer rebuilds `discovery.json` during routine
+  code tasks or disposable worktrees; rebuild it only when initializing or
+  synthesizing project memory under `REFRESH.md`.
+- `setup.mjs` compares UTF-8 package surfaces across CRLF/LF checkouts without
+  false `wouldRefresh`/`would-update` diffs, preserves host-file line endings
+  when updating managed blocks, and warns in `instructionWarnings` when Git
+  ignore rules exclude an installed host skill from clones and worktrees.
+- Recording `Task authority: external` in `memory/project/decisions.md` or
+  `procedures.md` stops `setup.mjs` from recreating or requiring empty
+  `memory/kanban/*` directories and makes `task.mjs` reject write commands so
+  agents cannot create shadow file tasks.
+- `online-action-gate.mjs` classifies `gh pr merge` as an online promotion and
+  rejects empty or stale (`> 12h`) `.aihaus/state/active-flow` sentinels.
+- Contracts and conventions cover read-only shell-less reviewers backed by
+  verified candidate logs, receipt validity across patch-equivalent rebases or
+  cherry-pick batches with mechanical release commits, one-line mechanical
+  post-review fixes, and memory compaction/topic-page hygiene.
+- Migration: `refresh.mjs --status` stale-claim lines now include `(source)`
+  when present; `online-action-gate.mjs` rejects `.aihaus/state/active-flow`
+  files older than 12 hours or empty, and blocks `gh pr merge` outside a fresh
+  active flow; `Task authority: external` disables `task.mjs` write commands
+  (omit that line to keep file-kanban writes active).
+- Project memory templates are unchanged.
+
 ## 1.17.0 - 2026-11-12
 
 Less to read at task start.

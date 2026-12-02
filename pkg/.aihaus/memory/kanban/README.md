@@ -3,7 +3,9 @@
 A task is one Markdown file under exactly one status folder:
 `backlog`, `todo`, `doing`, `review`, or `done`. Folder location is the sole
 status source unless an accepted external tracker is the task authority
-(`contracts/harness.md`); do not duplicate it in frontmatter.
+(`contracts/harness.md`; recording `Task authority: external` in `decisions.md`
+or `procedures.md` disables `tools/task.mjs` write commands and empty kanban
+folders); do not duplicate it in frontmatter.
 
 Filename: `T-yyMMdd-rand6-short-title.md`.
 

@@ -6,6 +6,7 @@ import { cp, lstat, mkdir, readFile, readdir, realpath, rm, rmdir, writeFile } f
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { assertPathWithin } from "./.aihaus/tools/path-safety.mjs";
+import { hasExternalTaskAuthority } from "./.aihaus/tools/task.mjs";
 
 const packageRoot = path.dirname(fileURLToPath(import.meta.url));
 const sourceCheckoutRoot = path.resolve(packageRoot, "..");
@@ -105,8 +106,19 @@ async function entryKind(target) {
   }
 }
 
+function normalizeLf(text) {
+  return text.replace(/\r\n/g, "\n");
+}
+
+function canonicalBytes(buffer) {
+  if (buffer.includes(0)) return buffer;
+  const text = buffer.toString("utf8");
+  if (!Buffer.from(text, "utf8").equals(buffer)) return buffer;
+  return Buffer.from(normalizeLf(text), "utf8");
+}
+
 function digest(value) {
-  return createHash("sha256").update(value).digest("hex");
+  return createHash("sha256").update(canonicalBytes(value)).digest("hex");
 }
 
 async function treeManifest(root, relative = "") {
@@ -129,7 +141,7 @@ async function treeManifest(root, relative = "") {
 
 async function filesEqual(source, destination) {
   const [left, right] = await Promise.all([readFile(source), readFile(destination)]);
-  return left.equals(right);
+  return canonicalBytes(left).equals(canonicalBytes(right));
 }
 
 async function directoriesEqual(source, destination) {
@@ -373,16 +385,26 @@ async function removeRetiredHostSkills(repositoryRoot, { check = false } = {}) {
   return matches;
 }
 
-async function verifyInstalledSurface(repositoryRoot) {
+function findGitIgnoredPaths(repositoryRoot, relatives) {
+  if (relatives.length === 0) return new Set();
+  const result = spawnSync("git", ["-C", repositoryRoot, "check-ignore", "-z", "--stdin"], {
+    encoding: "utf8",
+    input: `${relatives.join("\0")}\0`,
+  });
+  if (result.error || ![0, 1].includes(result.status)) return new Set();
+  return new Set(result.stdout.split("\0").filter(Boolean).map((entry) => entry.replaceAll("\\", "/")));
+}
+
+async function verifyInstalledSurface(repositoryRoot, expectedDirectories = requiredDirectories) {
   const missing = [];
   const required = [
     ...requiredSurface,
     ...memoryFiles.map((file) => `.aihaus/memory/${file}`),
-    ...requiredDirectories,
+    ...expectedDirectories,
   ];
   for (const relative of required) {
     const kind = await entryKind(path.join(repositoryRoot, relative));
-    const expected = requiredDirectories.includes(relative) ? "directory" : "file";
+    const expected = expectedDirectories.includes(relative) ? "directory" : "file";
     if (kind !== expected) missing.push(relative);
   }
   return { ok: missing.length === 0, required, missing };
@@ -415,21 +437,23 @@ async function readManagedText(file) {
 }
 
 async function upsertManagedBlock(file, body, { check = false } = {}) {
-  const block = `${startMarker}\n${body.trim()}\n${endMarker}`;
   if (!(await exists(file))) {
+    const block = `${startMarker}\n${normalizeLf(body.trim())}\n${endMarker}`;
     if (!check) await writeFile(file, `${block}\n`, "utf8");
     return check ? "would-create" : "created";
   }
 
   const { current, start, end } = await readManagedText(file);
+  const eol = current.includes("\r\n") ? "\r\n" : "\n";
+  const block = `${startMarker}${eol}${normalizeLf(body.trim()).replaceAll("\n", eol)}${eol}${endMarker}`;
   if (start < 0) {
-    const separator = current.endsWith("\n") ? "\n" : "\n\n";
-    if (!check) await writeFile(file, `${current}${separator}${block}\n`, "utf8");
+    const separator = current.endsWith(eol) ? eol : current.endsWith("\n") ? "\n" : `${eol}${eol}`;
+    if (!check) await writeFile(file, `${current}${separator}${block}${eol}`, "utf8");
     return check ? "would-append" : "appended";
   }
 
   const next = `${current.slice(0, start)}${block}${current.slice(end + endMarker.length)}`;
-  if (next === current) return "unchanged";
+  if (normalizeLf(next) === normalizeLf(current)) return "unchanged";
   if (!check) await writeFile(file, next, "utf8");
   return check ? "would-update" : "updated";
 }
@@ -493,13 +517,16 @@ async function installHostSkill(repositoryRoot, specification, { check = false, 
       },
     };
   }
-  if (current === desired && !force) return { status: "unchanged", conflict: null };
-  if (!check) await writeFile(destination, desired, "utf8");
+  if (normalizeLf(current) === normalizeLf(desired) && !force) return { status: "unchanged", conflict: null };
+  if (!check) {
+    const eol = current.includes("\r\n") ? "\r\n" : "\n";
+    await writeFile(destination, normalizeLf(desired).replaceAll("\n", eol), "utf8");
+  }
   return { status: check ? "would-refresh" : "refreshed", conflict: null };
 }
 
-async function install(target, { check = false, force = false } = {}) {
-  const preflight = {
+async function install(target, { check = false, force = false, cachedPreflight = null, cachedSource = null } = {}) {
+  const preflight = cachedPreflight ?? {
     node: assertNodeRuntime(),
     git: gitVersion(),
   };
@@ -575,8 +602,10 @@ async function install(target, { check = false, force = false } = {}) {
       preserved.push(`memory/${relative}`);
     }
   }
+  const externalTaskAuthority = await hasExternalTaskAuthority(repositoryRoot);
+  const expectedDirectories = externalTaskAuthority ? [".aihaus/state"] : requiredDirectories;
   const missingDirectories = [];
-  for (const relative of requiredDirectories) {
+  for (const relative of expectedDirectories) {
     const destination = path.join(repositoryRoot, relative);
     await assertPathWithin({ root: repositoryRoot, candidate: destination });
     await assertDirectoryPath(repositoryRoot, path.dirname(destination));
@@ -635,7 +664,7 @@ async function install(target, { check = false, force = false } = {}) {
     );
   }
 
-  const source = await sourceProvenance();
+  const source = cachedSource ?? await sourceProvenance();
   const warnings = [];
   const instructionWarnings = [];
   const override = path.join(repositoryRoot, "AGENTS.override.md");
@@ -655,6 +684,22 @@ async function install(target, { check = false, force = false } = {}) {
   for (const conflict of conflicts) {
     warnings.push(`user-owned host skill preserved at ${conflict.path}`);
   }
+  const checkableHostSkills = hostSkillAdapters
+    .filter((specification) =>
+      hostCapabilities[specification.host]?.available !== false ||
+      hostCapabilities[specification.host]?.status === "would-create",
+    )
+    .map((specification) => specification.relative);
+  const ignoredHostSkills = findGitIgnoredPaths(repositoryRoot, checkableHostSkills);
+  for (const relative of checkableHostSkills) {
+    if (ignoredHostSkills.has(relative)) {
+      instructionWarnings.push({
+        path: relative,
+        reason: "Git ignore rules exclude this host skill; clones and worktrees will not receive it.",
+      });
+      warnings.push(`${relative} is ignored by Git; clones and worktrees will not receive it.`);
+    }
+  }
 
   const plannedCreated = installed.filter((relative) => managedStatus.get(relative) === "created");
   const plannedRefreshed = installed.filter((relative) => managedStatus.get(relative) === "refreshed");
@@ -672,7 +717,7 @@ async function install(target, { check = false, force = false } = {}) {
     retiredCleanup.length > 0 ||
     adapterChanges ||
     hostChanges;
-  const verification = await verifyInstalledSurface(repositoryRoot);
+  const verification = await verifyInstalledSurface(repositoryRoot, expectedDirectories);
   if (!check && !verification.ok) {
     throw new Error(`installed surface verification failed: ${verification.missing.join(", ")}`);
   }
@@ -743,7 +788,13 @@ async function main() {
     }
     await validatePackageSource();
     const preview = await install(options.target, { ...options, check: true });
-    const result = options.check ? preview : await install(options.target, options);
+    const result = options.check
+      ? preview
+      : await install(options.target, {
+          ...options,
+          cachedPreflight: preview.preflight,
+          cachedSource: preview.source,
+        });
     process.stdout.write(`${JSON.stringify(result, null, options.json ? 2 : 0)}\n`);
   } catch (error) {
     process.stderr.write(`${JSON.stringify({ ok: false, error: error.message })}\n`);

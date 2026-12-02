@@ -6,7 +6,8 @@ This repository uses the local `.aihaus/` package.
    `.aihaus/MAP.md` and `.aihaus/contracts/harness.md`.
 2. Before substantive work or resuming a task, follow the harness context
    check. Run `node .aihaus/tools/refresh.mjs --repo . --status` from
-   the Git root, then read the rules and decisions relevant to this task.
+   the Git root when memory readiness or source freshness is unknown, then read
+   only the rules and decisions relevant to this task.
 3. Load one task room and one primary role. When accepted project Assignments
    in `.aihaus/memory/project/procedures.md` define a default role and profile
    for the user-facing session, adopt them unless the user or higher-priority

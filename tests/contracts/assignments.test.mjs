@@ -111,7 +111,9 @@ test("harness contract names the two coordination levels and delegation fields",
       "Only the user's request skips a required pass",
       "reports the result as unreviewed and names each skipped pass",
       "a skipped pass satisfies no Autonomy condition",
-      "a valid receipt for the unchanged candidate SHA still does",
+      "a valid receipt for the unchanged candidate SHA",
+      "proven equivalent on owned product files",
+      "read-only mode without shell execution",
       "A requirement resolved silently passes its own tests",
       "they are not a stop",
       "Record on the task each decision assumed on an ambiguous requirement that changes behavior users or callers can observe",
@@ -149,8 +151,11 @@ test("harness contract names the two coordination levels and delegation fields",
       "is not a separate context",
       "directly or as a step of its host run",
       "Run `node .aihaus/tools/refresh.mjs --repo . --status` for a short summary",
-      "If the packet is missing or stale, rebuild it by running the same command without `--status`, then check status again",
+      "only when initializing or synthesizing project memory under `REFRESH.md`, not on routine code tasks or disposable worktrees",
       "Add `--json` only when this task depends on a conflict, warning, gap, or stale claim that the summary names or cuts short",
+      "`Task authority: external`",
+      "deactivates `tools/task.mjs` write commands",
+      "A purely mechanical one-line fix with no new logic",
       "The feature room's quick path needs only its log record",
       "The feature room's quick path carries no acceptance criteria or evidence document: one `tools/task.mjs log` record, repeated in the result, lists the changed files and each command with its exit code",
     ],
@@ -533,6 +538,25 @@ test("release version is consistent across changelog and README install pin", as
   assert.ok(readme.includes(`releases/download/v${version}/aihaus-flow-v${version}.tgz`));
   const changelog = await text(path.join(root, "pkg", "CHANGELOG.md"));
   assert.match(changelog, new RegExp(`^## ${escapeRegExp(version)} - `, "m"));
+});
+
+test("1.18.0 changelog documents field-scale speed, gitignore warnings, and external-tracker opt-out", async () => {
+  const changelog = await text(path.join(root, "pkg", "CHANGELOG.md"));
+  const start = changelog.indexOf("## 1.18.0 - ");
+  assert.notEqual(start, -1, "1.18.0 changelog entry must exist");
+  const end = changelog.indexOf("\n## ", start + 1);
+  assertAnchors(changelog.slice(start, end === -1 ? undefined : end), [
+    "`refresh.mjs` caches directory containment checks",
+    "`git cat-file --batch-check`",
+    "includes the cited `(source)` on each `stale claim:` line",
+    "`setup.mjs` compares UTF-8 package surfaces across CRLF/LF checkouts",
+    "`instructionWarnings` when Git ignore rules exclude an installed host skill",
+    "`Task authority: external`",
+    "`online-action-gate.mjs` classifies `gh pr merge`",
+    "Migration:",
+    "omit that line to keep file-kanban writes active",
+    "Project memory templates are unchanged.",
+  ], "1.18.0 changelog entry");
 });
 
 test("1.17.0 changelog documents conflict and warning summaries", async () => {

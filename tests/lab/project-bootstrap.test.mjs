@@ -639,6 +639,9 @@ test("text status summarizes missing, stale, and ready packets with bounded advi
         assert.equal(shown.length, Math.min(5, items.length));
         for (const [index, line] of shown.entries()) {
           assert.ok(line.includes(items[index][key]));
+          if (prefix === "stale claim" && items[index].source) {
+            assert.ok(line.includes(`(${items[index].source})`), line);
+          }
           assert.ok(line.includes(items[index].reason));
         }
         if (items.length > 5) assert.ok(lines.includes(`+${items.length - 5} more ${prefix}s`));
@@ -774,6 +777,18 @@ test("refresh checks root and hidden citations at each claim's own commit", asyn
     ]);
     await writeFile(memory, `# Knowledge\n\nReviewed commits: ${oldCommit}, ${newCommit}.\n\nsrc/rule.mjs still says 30 days.\n`);
     assert.ok(bootstrapResult(repository, ["--status"]).status.staleClaims.some((claim) => claim.source === "src/rule.mjs"));
+
+    await writeFile(
+      memory,
+      `# Knowledge\n\nReviewed at commit ${newCommit}.\n\n## Rules\n\n- Current state in \`src/new.mjs\` runs in a worktree via \`slot.sh <worktree>\` (reverted earlier attempt deadbeef0).\n- Old rule in \`src/rule.mjs\` (reviewed ${oldCommit}).\n- Glob pattern \`src/**/*.mjs\` and \`**\` are not files.\n`,
+    );
+    const scoped = bootstrapResult(repository, ["--status"]).status.staleClaims;
+    assert.deepEqual(scoped, [{
+      page: ".aihaus/memory/project/knowledge.md",
+      source: "src/rule.mjs",
+      reviewed: oldCommit,
+      reason: "source-changed-since-review",
+    }]);
   } finally {
     await rm(repository, { recursive: true, force: true });
   }

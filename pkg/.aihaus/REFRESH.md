@@ -108,11 +108,14 @@ The status command also reports two advisory, read-only signals:
 
 During authorized work, the designated writer repairs the affected source-backed
 context and records evidence without requesting approval for routine discovery
-or verification. Preserve manual text; mark obsolete claims superseded or
-unresolved and add a reviewed replacement. Never silently turn an inference
-into an accepted rule. Ask only when authoritative sources conflict or a missing
-business decision changes the outcome. Unrelated gaps do not block work whose
-context is established. Rerun discovery and status after memory edits.
+or verification. Replace superseded rules in place instead of stacking dated
+contradictions, remove expired one-off operational exceptions, and split
+overgrown runbooks (>250 lines) into focused topic pages under
+`.aihaus/memory/project/` indexed in `memory/project/README.md` (Git history
+retains superseded text). Never silently turn an inference into an accepted
+rule. Ask only when authoritative sources conflict or a missing business
+decision changes the outcome. Unrelated gaps do not block work whose context is
+established. Rerun discovery and status after memory synthesis or refresh.
 
 ## Copy-paste prompt for any coding agent
 

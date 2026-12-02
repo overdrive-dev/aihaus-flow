@@ -1,12 +1,20 @@
 # Conventions
 
-- Durable facts, rules, decisions, and procedures are versioned Markdown.
+- Durable facts, rules, decisions, and procedures are versioned Markdown. Keep
+  each page distilled to current truth rather than chronological session logs:
+  replace superseded rules in place (Git history preserves the timeline), retire
+  expired one-off exceptions, and split overgrown runbooks (>250 lines) into
+  focused topic pages under `.aihaus/memory/project/` indexed in `README.md`.
 - `.aihaus/state/` and caches are generated, ignored, and safely rebuildable.
 - A task's status is its kanban folder, unless an accepted external tracker is the
-  task authority; do not duplicate status in frontmatter.
+  task authority (`Task authority: external` in `decisions.md` or `procedures.md`
+  deactivates `tools/task.mjs` writes and empty kanban directories); do not
+  duplicate status in frontmatter.
 - One active implementation task owns one worktree, branch, and reviewable change.
   Backend, frontend, migrations, and tests for the same outcome stay together;
-  unrelated outcomes use separate worktrees.
+  unrelated outcomes use separate worktrees. When full-suite cost justifies
+  batching, an authorized orchestrator may integrate multiple individually
+  reviewed commits in a batch PR after proving patch equivalence.
 - Coordination-only parent tasks do not own a product diff. Their independently
   deliverable child tasks each receive their own worktree.
 - The kanban in a worktree is a branch-local snapshot, not a globally synchronized
