@@ -32,6 +32,103 @@ async function projectSnapshot(directory, relative = "") {
   return snapshot;
 }
 
+test("init seeds optional external governance and the Windows Playwright guardrail", async () => {
+  const temp = await mkdtemp(path.join(os.tmpdir(), "aihaus-governance-"));
+  try {
+    run("git", ["init", "-b", "main"], temp);
+    const cli = path.join(root, "pkg", "cli.mjs");
+    const args = ["init", "--target", temp, "--json",
+      "--governance-global", "../governance/Orquestração técnica.md",
+      "--governance-project", "../governance/Orquestradores/example.md"];
+    const before = await projectSnapshot(temp);
+    const preview = JSON.parse(run(process.execPath, [cli, ...args, "--check"], temp).stdout);
+    assert.deepEqual(await projectSnapshot(temp), before, "preview must not write");
+    assert.equal(preview.externalGovernance.status, "would-seed");
+
+    const result = JSON.parse(run(process.execPath, [cli, ...args], temp).stdout);
+    assert.deepEqual(result.externalGovernance, {
+      global: "../governance/Orquestração técnica.md",
+      project: "../governance/Orquestradores/example.md",
+      status: "seeded",
+    });
+    const procedures = path.join(temp, ".aihaus", "memory", "project", "procedures.md");
+    const generated = await readFile(procedures, "utf8");
+    assert.match(generated, /## Autonomy/);
+    assert.match(generated, /Single external authority/);
+    for (const value of [result.externalGovernance.global, result.externalGovernance.project]) {
+      assert.ok(generated.includes(value));
+    }
+    assert.match(generated, /only repository-specific technical and architecture constraints/);
+    assert.match(generated, /unavailable|cannot be read/);
+    const opsSafety = await readFile(path.join(temp, ".aihaus", "contracts", "ops-safety.md"), "utf8");
+    assert.match(opsSafety, /%LOCALAPPDATA%\\ms-playwright/);
+    assert.match(opsSafety, /before any\s+`playwright install`/);
+    assert.match(opsSafety, /do not install/i);
+    assert.match(opsSafety, /garbage collector/);
+    const environment = await readFile(path.join(temp, ".aihaus", "memory", "project", "environment.md"), "utf8");
+    assert.doesNotMatch(environment, /Playwright|ms-playwright/);
+
+    // Paths are references: setup must neither read nor create external sources.
+    const again = JSON.parse(run(process.execPath, [cli, ...args], temp).stdout);
+    assert.equal(again.changesRequired, false);
+    assert.equal(again.externalGovernance.status, "preserved");
+    assert.equal(await readFile(procedures, "utf8"), generated);
+  } finally {
+    await rm(temp, { recursive: true, force: true });
+  }
+});
+
+test("governance is opt-in and updates never overwrite existing project memory", async () => {
+  const temp = await mkdtemp(path.join(os.tmpdir(), "aihaus-governance-upgrade-"));
+  try {
+    run("git", ["init", "-b", "main"], temp);
+    const args = [setup, "--target", temp, "--json"];
+    const result = JSON.parse(run(process.execPath, args, temp).stdout);
+    assert.equal(result.externalGovernance, null);
+    const procedures = path.join(temp, ".aihaus", "memory", "project", "procedures.md");
+    assert.equal(await readFile(procedures, "utf8"), await readFile(path.join(root, "pkg", ".aihaus", "memory", "project", "procedures.md"), "utf8"));
+    const manual = "# Procedures\r\n\r\n## Autonomy\r\n\r\n- Needs owner approval.\r\n";
+    await writeFile(procedures, manual);
+    const environment = path.join(temp, ".aihaus", "memory", "project", "environment.md");
+    await writeFile(environment, "# Existing Windows host instructions\r\n");
+    for (const mode of [[], ["--check"], ["--force"]]) {
+      const updated = JSON.parse(run(process.execPath, [...args,
+        "--governance-global", "D:\\Governance\\Orquestração técnica.md",
+        "--governance-project", "D:\\Governance\\Orquestradores\\example.md", ...mode], temp).stdout);
+      assert.equal(updated.externalGovernance.status, "preserved");
+      assert.equal(await readFile(procedures, "utf8"), manual);
+      assert.equal(await readFile(environment, "utf8"), "# Existing Windows host instructions\r\n");
+    }
+  } finally {
+    await rm(temp, { recursive: true, force: true });
+  }
+});
+
+test("invalid governance options fail before writing", async () => {
+  const temp = await mkdtemp(path.join(os.tmpdir(), "aihaus-governance-invalid-"));
+  try {
+    run("git", ["init", "-b", "main"], temp);
+    const before = await projectSnapshot(temp);
+    for (const [options, message] of [
+      [["--governance-global"], /--governance-global requires a single-line file path without backticks/],
+      [["--governance-project", "project.md"], /must be supplied together/],
+      [["--governance-global", "global.md"], /must be supplied together/],
+      [["--governance-global", "--json"], /--governance-global requires a single-line file path without backticks/],
+      [["--governance-global", "global.md", "--governance-project"], /--governance-project requires a single-line file path without backticks/],
+      [["--governance-global", "global.md", "--governance-project", ""], /--governance-project requires a single-line file path without backticks/],
+      [["--governance-global", "global.md\n## Injected", "--governance-project", "project.md"], /without backticks/],
+      [["--governance-global", "global`injected`.md", "--governance-project", "project.md"], /without backticks/],
+    ]) {
+      const result = run(process.execPath, [setup, "--target", temp, ...options], temp, true);
+      assert.equal(result.status, 2, JSON.stringify(options));
+      assert.match(JSON.parse(result.stderr).error, message);
+      assert.deepEqual(await projectSnapshot(temp), before);
+    }
+  } finally {
+    await rm(temp, { recursive: true, force: true });
+  }
+});
+
 test("canonical setup is local, idempotent, and preserves project memory", async () => {
   const temp = await mkdtemp(path.join(os.tmpdir(), "aihaus-setup-"));
   try {

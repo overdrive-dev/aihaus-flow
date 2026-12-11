@@ -15,6 +15,7 @@ const GIT_SPACE_OPT = String.raw`(?:-[Cc]|--(?:git-dir|work-tree|namespace|exec-
 const GIT_OPTION = String.raw`(?:${GIT_SPACE_OPT}\s+${GIT_VALUE}|(?!${GIT_SPACE_OPT}\s)-[\w-]+(?:=${GIT_VALUE})?)`;
 const GH_SPACE_OPT = String.raw`--(?:repo|hostname)`;
 const GH_OPTION = String.raw`(?:-[RH](?:\s+${GIT_VALUE}|\S+)|${GH_SPACE_OPT}\s+${GIT_VALUE}|(?!-[RH](?:\s|$|\S)|${GH_SPACE_OPT}\s)-[\w-]+(?:=${GIT_VALUE})?)`;
+const CLI_HELP_ONLY = String.raw`\s+(?:-h|--help|--version)\s*(?=$|[\n;&|)])`;
 
 const ONLINE_PATTERNS = [
   { kind: "git-push", pattern: new RegExp(String.raw`${COMMAND_BOUNDARY}git(?:\s+${GIT_OPTION})*\s+push\b`, "i") },
@@ -25,6 +26,10 @@ const ONLINE_PATTERNS = [
   { kind: "kubernetes-mutate", pattern: /\bkubectl\s+(?:apply|create|delete|patch|replace|rollout)\b/i },
   { kind: "terraform-mutate", pattern: /\bterraform\s+(?:apply|destroy|import)\b/i },
   { kind: "cloud-deploy", pattern: /\b(?:vercel|flyctl|fly|wrangler|railway|heroku)\b[^\n]*(?:deploy|--prod|up|release)\b/i },
+  { kind: "shopify-deploy", pattern: /(?:\bshopify(?:\.cmd)?|@shopify\/cli)\s+app\s+deploy\b/i },
+  // Cloud runs arbitrary remote commands; unknown subcommands must stay gated.
+  { kind: "cloud-command", pattern: new RegExp(String.raw`${COMMAND_BOUNDARY}(?:composer\s+exec\s+(?:--\s+)?)?(?:\S*[\\/])?cloud(?:\.(?:bat|cmd|exe))?(?![\w.-])(?!${CLI_HELP_ONLY})`, "i") },
+  { kind: "aihaus-publish", pattern: /(?<![\w-])aihaus-publicar(?![\w-])/i },
 ];
 
 export function classifyOnlineAction(command) {

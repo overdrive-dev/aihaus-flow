@@ -48,6 +48,14 @@ host-capability outcomes; conflicts; source version/commit/tag provenance;
 verification; warnings; and whether the exact repository-local
 `.aihaus-download` source still needs cleanup.
 
+Optional `--governance-global <file> --governance-project <slug.md>` arguments
+seed external governance references under `## Autonomy` only when
+`procedures.md` is missing. Paths are supplied by the project, never built in;
+setup does not read the external files. `externalGovernance.status` reports
+`would-seed`, `seeded`, or `preserved` (existing memory was not changed).
+Without the arguments, the procedures template is unchanged. See the public
+README for adoption in existing installations and the approval boundary.
+
 Release packaging adds `RELEASE.json` with the exact tag and commit. The setup
 report validates that metadata and reports `source.distribution` as
 `github-release`. `package.json` intentionally has no dependencies or lifecycle

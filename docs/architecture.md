@@ -140,8 +140,13 @@ names no profile and grants no permission. Because an installer cannot
 guarantee that a running host reloaded its instructions, the orchestrator
 explicitly rereads instructions, MAP, harness, and task context on resume.
 Existing installs whose `procedures.md` lacks these sections keep their current
-role selection: one room and one primary role per task. Setup never seeds
-either section. Host watching and messaging are not package state.
+role selection: one room and one primary role per task. Setup seeds neither
+section by default. Optional paired `--governance-global` and
+`--governance-project` init arguments seed an Autonomy reference block only in
+missing procedures memory. The global orchestration file and project sheet are
+the single external governance authority; the installer only records paths and
+does not read them or grant approval. Existing procedures remain untouched,
+including with `--force`. Host watching and messaging are not package state.
 
 The agent chooses how to carry out each request: alone, with a planner and
 executors, in parallel, or through a host workflow engine. Package rules fix
