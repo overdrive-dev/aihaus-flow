@@ -17,6 +17,101 @@ test("classifies local checks separately from online mutation", () => {
   assert.equal(classifyOnlineAction("kubectl apply -f deploy.yml").online, true);
 });
 
+const newPromotions = [
+  ["shopify app deploy", "shopify-deploy"],
+  ["shopify app deploy --config production --force", "shopify-deploy"],
+  ["npx --yes shopify app deploy", "shopify-deploy"],
+  ["pnpm exec shopify app deploy", "shopify-deploy"],
+  ["npx -y @shopify/cli app deploy", "shopify-deploy"],
+  ["pnpm dlx @shopify/cli app deploy", "shopify-deploy"],
+  ["yarn shopify app deploy", "shopify-deploy"],
+  ["bunx shopify app deploy", "shopify-deploy"],
+  ["/usr/local/bin/shopify app deploy", "shopify-deploy"],
+  ["C:\\tools\\shopify.cmd app deploy", "shopify-deploy"],
+  ['git commit -m "shopify app deploy"', "shopify-deploy"],
+  ["cloud deploy", "cloud-command"],
+  ["cloud command:run 'php artisan migrate --force'", "cloud-command"],
+  ["cloud --no-interaction command:run 'php artisan cache:clear'", "cloud-command"],
+  ["cloud unknown-command", "cloud-command"],
+  ["vendor/bin/cloud deploy", "cloud-command"],
+  ["vendor\\bin\\cloud.exe command:run 'php artisan migrate'", "cloud-command"],
+  ["cloud.bat deploy", "cloud-command"],
+  ["cloud.cmd deploy", "cloud-command"],
+  ["cloud.exe deploy", "cloud-command"],
+  ["composer exec cloud deploy", "cloud-command"],
+  ["composer exec -- vendor/bin/cloud command:run 'php artisan migrate'", "cloud-command"],
+  ["aihaus-publicar example", "aihaus-publish"],
+  ["aihaus-publicar --slot example --sha HEAD", "aihaus-publish"],
+  ["aihaus-publicar", "aihaus-publish"],
+  ["git archive --format=tar abc123 | ssh user@host sudo aihaus-publicar xyv abc123", "aihaus-publish"],
+  ['ssh vps "aihaus-publicar xyv abc123"', "aihaus-publish"],
+  ["sudo aihaus-publicar xyv abc123", "aihaus-publish"],
+  ["/usr/local/bin/aihaus-publicar xyv abc123", "aihaus-publish"],
+  ["aihaus-publicar --help", "aihaus-publish"],
+  ["aihaus-publicar -h", "aihaus-publish"],
+  ["aihaus-publicar --version", "aihaus-publish"],
+  ["echo aihaus-publicar", "aihaus-publish"],
+  ['git commit -m "aihaus-publicar"', "aihaus-publish"],
+];
+
+test("classifies Shopify, Laravel Cloud, and aihaus publication invocations conservatively", () => {
+  for (const [command, kind] of newPromotions) {
+    for (const variant of [command, `npm test && ${command}`, `(${command})`, `echo $(${command})`, `node --test\n${command}`]) {
+      assert.deepEqual(classifyOnlineAction(variant), { online: true, kind }, variant);
+    }
+  }
+  for (const command of [
+    "shopify --help", "shopify --version", "shopify app info",
+    "cloud --help", "cloud -h", "cloud --version",
+    "vendor/bin/cloud --help", "cloud.exe --version", "composer exec cloud --help",
+    "cloud-sql-proxy --port 3306", "cloud-init status", "vendor/bin/cloud-init status",
+    "cloud.batman deploy", "cloud.cmd-other deploy",
+    "my-aihaus-publicar", "aihaus-publicar-wrapper", "aihaus-publicar2",
+    "npm run deploy", "npm run release", "shopify app release",
+    'rg "cloud command:run"',
+  ]) {
+    assert.deepEqual(classifyOnlineAction(command), { online: false, kind: "local-or-read-only" }, command);
+  }
+  assert.equal(classifyOnlineAction("cloud --help && cloud deploy").online, true);
+  assert.equal(classifyOnlineAction("aihaus-publicar --help; aihaus-publicar example").online, true);
+});
+
+test("new online families remain fail-closed until a fresh, nonempty flow exists", async () => {
+  const repo = await mkdtemp(path.join(os.tmpdir(), "aihaus-new-promotions-"));
+  try {
+    const state = path.join(repo, ".aihaus", "state");
+    await mkdir(state, { recursive: true });
+    const sentinel = path.join(state, "active-flow");
+    for (const content of [null, "", "  \n", "T-approved\n"]) {
+      if (content !== null) await writeFile(sentinel, content);
+      for (const [command, kind] of newPromotions) {
+        const result = await evaluateOnlineAction({ command, repo });
+        assert.equal(result.kind, kind);
+        assert.equal(result.allowed, content === "T-approved\n", command);
+        const stale = await evaluateOnlineAction({ command, repo, now: Date.now() + 13 * 60 * 60 * 1000 });
+        assert.equal(stale.allowed, false, command);
+      }
+    }
+  } finally {
+    await rm(repo, { recursive: true, force: true });
+  }
+});
+
+test("existing promotion families retain their classification", () => {
+  for (const [command, kind] of [
+    ["git push origin main", "git-push"],
+    ["gh pr merge 42", "github-merge"],
+    ["gh release create v1", "github-release"],
+    ["gh release upload v1 asset.tgz", "github-release"],
+    ["gh release delete v1", "github-release"],
+    ...["npm", "pnpm", "yarn"].map((cli) => [`${cli} publish`, "package-publish"]),
+    ["docker push repo/image", "container-push"], ["docker image push repo/image", "container-push"],
+    ...["apply", "create", "delete", "patch", "replace", "rollout"].map((verb) => [`kubectl ${verb}`, "kubernetes-mutate"]),
+    ...["apply", "destroy", "import"].map((verb) => [`terraform ${verb}`, "terraform-mutate"]),
+    ...["vercel", "flyctl", "fly", "wrangler", "railway", "heroku"].map((cli) => [`${cli} deploy`, "cloud-deploy"]),
+  ]) assert.deepEqual(classifyOnlineAction(command), { online: true, kind }, command);
+});
+
 test("classifies chained, subshell, and global-option promotion spellings", () => {
   for (const command of [
     "npm test\ngit push",

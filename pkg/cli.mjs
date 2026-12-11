@@ -15,6 +15,7 @@ function usage() {
     "  aihaus version [--json]",
     "  aihaus --help",
     "",
+    "init: --governance-global <file> --governance-project <slug.md> seeds external governance references in missing procedures.md only.",
     "init installs or updates only changed repository-local package files.",
     "Use --check to preview changes without writing, or --force to rewrite package-owned files.",
     "After init, run node .aihaus/tools/refresh.mjs --repo . --json.",

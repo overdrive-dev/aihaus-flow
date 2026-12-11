@@ -1,5 +1,31 @@
 # Changelog
 
+## Unreleased
+
+- `aihaus init` / `setup.mjs` accept paired `--governance-global <file>` and
+  `--governance-project <slug.md>` options. When `procedures.md` is missing,
+  setup seeds a short Autonomy block pointing to the single external governance
+  authority (for example OpenBot). Paths are project-supplied references, not
+  embedded host paths or permission grants. Preview reports `would-seed`;
+  existing memory reports `preserved` and is never overwritten, even with
+  `--force`. Without options, the procedures template stays unchanged.
+- `online-action-gate.mjs` recognizes `shopify app deploy`, Laravel Cloud
+  `cloud` (including `deploy`, `command:run`, and unknown subcommands), and
+  `aihaus-publicar`; each requires a fresh active flow. Only Cloud exempts
+  standalone help/version flags. Shopify deploy and `aihaus-publicar` are
+  recognized anywhere, including wrappers, paths, and quoted text; publication
+  over SSH/sudo stays gated. Cloud supports paths, Windows binary extensions,
+  and `composer exec`, without matching `cloud-init` or `cloud-sql-proxy`.
+- The ops-safety contract requires checking the shared
+  Windows `%LOCALAPPDATA%\ms-playwright` cache before browser installation,
+  reusing existing required browsers, and avoiding host installs during tests.
+- Project memory templates and their discovery hashes remain unchanged.
+- Migration: all existing project memory remains untouched. To adopt external
+  governance in an existing installation, explicitly update its project-owned
+  Autonomy section with both references. Existing command families retain their
+  classification; the three newly recognized families now fail closed without
+  a fresh active flow. Omit the new CLI options to keep local governance.
+
 ## 1.18.0 - 2026-12-02
 
 Field-scale speed, Windows/worktree resilience, and external-tracker enforcement.

@@ -525,7 +525,7 @@ async function installHostSkill(repositoryRoot, specification, { check = false, 
   return { status: check ? "would-refresh" : "refreshed", conflict: null };
 }
 
-async function install(target, { check = false, force = false, cachedPreflight = null, cachedSource = null } = {}) {
+async function install(target, { check = false, force = false, externalGovernance = null, cachedPreflight = null, cachedSource = null } = {}) {
   const preflight = cachedPreflight ?? {
     node: assertNodeRuntime(),
     git: gitVersion(),
@@ -595,7 +595,21 @@ async function install(target, { check = false, force = false, cachedPreflight =
         wouldSeed.push(`memory/${relative}`);
       } else {
         await mkdir(path.dirname(destination), { recursive: true });
-        await cp(source, destination);
+        let content = await readFile(source, "utf8");
+        if (relative === "project/procedures.md" && externalGovernance) {
+          content += [
+            "", "## Autonomy", "",
+            "Single external authority for governance, identifiers, product-owner versus",
+            "owner authority, tracker policy, and concurrency:",
+            `- Global orchestration: \`${externalGovernance.global}\`.`,
+            `- Project sheet: \`${externalGovernance.project}\`.`, "",
+            "Read both sources before delegation or operational actions; relative paths",
+            "start at the Git root. If either cannot be read or their authority conflicts,",
+            "stop the affected action and ask the governance owner. These references grant",
+            "no permission by themselves. Keep here only repository-specific technical and architecture constraints.", "",
+          ].join("\n");
+        }
+        await writeFile(destination, content);
         seeded.push(`memory/${relative}`);
       }
     } else {
@@ -744,6 +758,10 @@ async function install(target, { check = false, force = false, cachedPreflight =
     removed: check ? [] : retiredCleanup,
     wouldRemove: check ? retiredCleanup : [],
     preserved,
+    externalGovernance: externalGovernance ? {
+      ...externalGovernance,
+      status: preserved.includes("memory/project/procedures.md") ? "preserved" : check ? "would-seed" : "seeded",
+    } : null,
     adapters,
     hostCapabilities,
     conflicts,
@@ -769,11 +787,22 @@ function parseArgs(args) {
     else if (arg === "--json") options.json = true;
     else if (arg === "--check") options.check = true;
     else if (arg === "--force") options.force = true;
+    else if (arg === "--governance-global" || arg === "--governance-project") {
+      const value = args[++index];
+      if (!value?.trim() || value.startsWith("-") || /[\x00-\x1f\x7f`]/.test(value)) {
+        throw new Error(`${arg} requires a single-line file path without backticks`);
+      }
+      options.externalGovernance ??= {};
+      options.externalGovernance[arg === "--governance-global" ? "global" : "project"] = value;
+    }
     else if (arg === "-h" || arg === "--help") options.help = true;
     else throw new Error(`unknown option: ${arg}`);
   }
   if (!options.target) throw new Error("--target requires a path");
   if (options.check && options.force) throw new Error("--check and --force cannot be combined");
+  if (options.externalGovernance && (!options.externalGovernance.global || !options.externalGovernance.project)) {
+    throw new Error("--governance-global and --governance-project must be supplied together");
+  }
   return options;
 }
 
@@ -782,7 +811,7 @@ async function main() {
     const options = parseArgs(process.argv.slice(2));
     if (options.help) {
       process.stdout.write(
-        "Usage: node pkg/setup.mjs [--target <git-root>] [--check | --force] [--json]\n",
+        "Usage: node pkg/setup.mjs [--target <git-root>] [--check | --force] [--json] [--governance-global <file> --governance-project <slug.md>]\n",
       );
       return;
     }

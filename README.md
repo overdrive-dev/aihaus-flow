@@ -474,6 +474,33 @@ Record what the orchestrator may do alone in an `Autonomy` section:
 List conditions with each permission; where merging deploys, for example,
 merge only while no long-running job is active.
 
+For external governance (for example OpenBot), supply both source paths when
+initializing a project. Paths may be absolute or relative to the target Git
+root; no host-specific location is built in:
+
+```bash
+aihaus init --target . --governance-global "../governance/Orquestração técnica.md" --governance-project "../governance/Orquestradores/example.md" --check --json
+```
+
+Remove `--check` to apply. Setup seeds a short `## Autonomy` block in a missing
+`procedures.md`, naming the global file and the project's `<slug>.md` sheet as
+the single external authority for governance, IDs, product-owner versus owner
+authority, tracker policy, and concurrency. Only repository-specific technical
+and architecture constraints belong locally. The installer records references;
+it does not read, copy, or validate external files or grant operational approval.
+The agent must read both sources before delegation or operations and stop the
+affected action if a source is unavailable or authority conflicts.
+
+Without these options, procedures are seeded as before. Existing memory is
+always preserved, even with the options and `--force`; to adopt this in an
+existing installation, explicitly edit its project-owned Autonomy section to
+reference both sources. The JSON `externalGovernance` result is `null` without
+options; otherwise it reports the paths and `status`: `would-seed`, `seeded`,
+or `preserved`. `preserved` means setup did not apply the supplied references.
+Seeded governance references remain unreviewed memory (`partial` /
+`missing-review-provenance`); seeding does not prove semantic review. The agent
+must verify the sources and record review provenance before claiming readiness.
+
 Neither a profile nor a review verdict grants permission. Without applicable
 authorization from you or an accepted project rule, the orchestrator stops
 before the first remote write and reports the integration-ready result.
@@ -594,6 +621,22 @@ aihaus does not install global hooks, change user-level agent settings, or
 upload repository data. Its prompts, adapters, and local checks improve
 workflow consistency but are not a security sandbox. Continue using isolated
 environments and least-privilege credentials for production work.
+
+The advisory online-action gate also recognizes `shopify app deploy`, Laravel
+Cloud `cloud` (including `deploy` and `command:run`), and `aihaus-publicar`.
+They require a fresh, nonempty `.aihaus/state/active-flow` under the ops-safety
+contract. Only Cloud exempts standalone `-h`, `--help`, or `--version`; its
+unknown subcommands remain gated. `aihaus-publicar` is recognized anywhere,
+including SSH/sudo invocations and absolute paths, with no help/version exemption.
+Shopify `app deploy` also matches within wrappers and paths. Quoted mentions can
+therefore be blocked conservatively. Arbitrary scripts such as `npm run deploy`
+and `npm run release` are not expanded; `shopify app release` is outside scope.
+This does not widen approval.
+
+The package-owned ops-safety contract carries the Windows Playwright precheck:
+inspect `%LOCALAPPDATA%\ms-playwright` before installing, reuse existing required
+browsers, and never install browsers on the shared host during tests. Project
+memory templates stay unchanged.
 
 ## Troubleshooting
 
