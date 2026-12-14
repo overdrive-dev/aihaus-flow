@@ -404,9 +404,16 @@ test("A1 refresh never enters sensitive topic directories or reads sensitive pag
   const privateFiles = await Promise.all(privatePages.map((page) => put(repo, page, content)));
   await put(repo, publicPage, content);
   await put(repo, "README.md", "# Original tracked fixture\n");
-  run("git", ["add", "-f", "--", "README.md", privatePages[1]], repo);
+  const applicationSource = "src/rule.mjs";
+  await put(repo, applicationSource, "export const rule = 1;\n");
+  const sensitiveRootFile = ".aws/fixture.json";
+  await put(repo, sensitiveRootFile, "{}\n");
+  run("git", ["add", "-f", "--", "README.md", applicationSource, privatePages[1], sensitiveRootFile], repo);
   run("git", ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.test",
     "-c", "commit.gpgsign=false", "commit", "-qm", "Tracked fixtures"], repo);
+  const reviewed = run("git", ["rev-parse", "HEAD"], repo).stdout.trim();
+  await put(repo, publicPage, content + "\n- Verified rule. Source: `" + applicationSource + "` (reviewed " + reviewed + ").\n");
+  await put(repo, applicationSource, "export const rule = 2;\n");
   await writeFile(privateFiles[1], content + "\nChanged tracked fixture.\n");
   await put(repo, "README.md", "# Updated tracked fixture\n");
   await put(repo, "PROJECT-BRIEF.md", "# Untracked fixture\n");
@@ -434,10 +441,14 @@ test("A1 refresh never enters sensitive topic directories or reads sensitive pag
     'const spawnSync = childProcess.spawnSync;',
     'childProcess.spawnSync = (command, args, options) => {',
     '  const result = spawnSync(command, args, options);',
-    '  const inventory = args[2] === "ls-files" || (args[2] === "diff" && args[3] === "HEAD");',
-    '  if (command === "git" && args[0] === "-C" && inventory && result.status === 0 &&',
-    '      result.stdout.split("\\0").some((name) => name.startsWith(".aihaus/"))) {',
-    '    throw new Error("Git inventory returned an internal fixture path: " + args.slice(2, 4).join(" "));',
+    '  const recursiveTree = args[2] === "ls-tree" && args[3] === "-r";',
+    '  const inventory = args[2] === "ls-files" || recursiveTree ||',
+    '    (args[2] === "diff" && ["HEAD", "--no-renames"].includes(args[3]));',
+    '  if (command === "git" && args[0] === "-C" && inventory && result.status === 0) {',
+    '    const paths = result.stdout.split("\\0");',
+    '    if (paths.some((name) => name.startsWith(".aihaus/") || (recursiveTree && name.startsWith(".aws/")))) {',
+    '      throw new Error("Git inventory returned an excluded fixture path: " + args.slice(2, 4).join(" "));',
+    '    }',
     '  }',
     '  return result;',
     '};',
@@ -456,6 +467,10 @@ test("A1 refresh never enters sensitive topic directories or reads sensitive pag
     }
     if (args.includes("--status")) {
       assert.ok(result.status.staleClaims.some((claim) => claim.page === publicPage));
+      assert.deepEqual(result.status.staleClaims.find((claim) =>
+        claim.page === publicPage && claim.source === applicationSource), {
+        page: publicPage, source: applicationSource, reviewed, reason: "source-changed-since-review",
+      });
     }
   }
 }));

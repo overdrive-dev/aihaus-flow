@@ -11,6 +11,7 @@ const minimumNodeMajor = 22;
 const packetRelative = ".aihaus/state/bootstrap/discovery.json";
 const maximumHashedBytes = 1024 * 1024;
 const maximumPacketBytes = 16 * 1024 * 1024;
+const sourcePathspec = ["--", ".", ":(top,exclude).aihaus"];
 const hostAdapterPaths = new Set([
   ".agents/skills/aih-refresh/SKILL.md",
   ".claude/skills/aih-refresh/SKILL.md",
@@ -720,9 +721,15 @@ async function staleClaimsFor(repository, packet, topicFiles) {
     const knownPaths = new Set(currentSources.keys());
     for (const reviewed of allPageCommits) {
       if (!reviewCache.has(reviewed)) {
+        const allowedTopEntries = gitPaths(repository, ["ls-tree", "--name-only", "-z", reviewed], true)
+          .filter((entry) => !isInternal(entry) && !isSensitive(entry) && !sensitiveSegments.has(entry.toLowerCase()))
+          .map((entry) => ":(literal)" + entry);
+        const paths = allowedTopEntries.length
+          ? gitPaths(repository, ["ls-tree", "-r", "--name-only", "-z", reviewed, "--", ...allowedTopEntries], true)
+          : [];
         reviewCache.set(reviewed, {
-          paths: new Set(gitPaths(repository, ["ls-tree", "-r", "--name-only", "-z", reviewed], true)),
-          changed: new Set(gitPaths(repository, ["diff", "--no-renames", "--name-only", "-z", reviewed, "--"], true)),
+          paths: new Set(paths),
+          changed: new Set(gitPaths(repository, ["diff", "--no-renames", "--name-only", "-z", reviewed, ...sourcePathspec], true)),
         });
       }
       for (const source of reviewCache.get(reviewed).paths) knownPaths.add(source);
@@ -790,7 +797,6 @@ async function discover(repository, taskTracker) {
   const warnings = [];
   const commit = git(repository, ["rev-parse", "--verify", "HEAD"], true)?.trim() || null;
   const branch = git(repository, ["branch", "--show-current"], true)?.trim() || null;
-  const sourcePathspec = ["--", ".", ":(top,exclude).aihaus"];
   const tracked = new Set(gitPaths(repository, ["ls-files", "--cached", "-z", ...sourcePathspec]));
   const untracked = new Set(gitPaths(repository, ["ls-files", "--others", "--exclude-standard", "-z", ...sourcePathspec]));
   const changed = commit
