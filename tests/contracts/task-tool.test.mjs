@@ -446,11 +446,14 @@ test("non-ASCII titles fall back to the task slug",() => withRepo("aihaus-task-s
   assert.match(runFailure(process.execPath, [tool, "create", "--title", " \n ", "--room", "feature"], temp).stderr, /--title is required/);
 }));
 
-test("question and answer replace hard-linked task files without touching other links", (t) => withRepo("aihaus-task-link-", async (temp, tool) => {
+test("question and answer refuse hard-linked task files and resume after unlinking", (t) => withRepo("aihaus-task-link-", async (temp, tool) => {
   const outside = await mkdtemp(path.join(os.tmpdir(), "aihaus-task-link-out-"));
   try {
     const created = JSON.parse(run(process.execPath, [tool, "create", "--title", "Linked task", "--room", "feature"], temp).stdout);
     const file = path.join(temp, created.file);
+    const asked = JSON.parse(run(process.execPath, [tool, "question", created.id, "--text", "Shared file?"], temp).stdout);
+    const question = [tool, "question", created.id, "--text", "Another question?"];
+    const answer = [tool, "answer", created.id, "--question", asked.question, "--text", "No", "--draft-rule", "Use one link."];
     const linked = path.join(outside, "linked.md");
     try {
       linkSync(file, linked);
@@ -458,14 +461,22 @@ test("question and answer replace hard-linked task files without touching other 
       t.skip(`hard links unavailable: ${error.code}`);
       return;
     }
-    const original = await readFile(linked);
-    const asked = JSON.parse(run(process.execPath, [tool, "question", created.id, "--text", "Shared file?"], temp).stdout);
-    run(process.execPath, [tool, "answer", created.id, "--question", asked.question, "--text", "No", "--draft-rule", "Keep links."], temp);
+    const original = await readFile(file);
+    const before = await readdir(path.dirname(file));
+    for (const args of [question, answer]) {
+      assert.match(runFailure(process.execPath, args, temp).stderr, /refusing hard-linked file/);
+      assert.deepEqual(await readFile(file), original);
+      assert.deepEqual(await readFile(linked), original);
+      assert.deepEqual(await readdir(path.dirname(file)), before);
+    }
+    await unlink(linked);
+    run(process.execPath, question, temp);
+    run(process.execPath, answer, temp);
     const body = await readFile(file, "utf8");
     assert.match(body, /Question: Shared file\?/);
-    assert.match(body, /Draft rule: Keep links\./);
-    assert.deepEqual(await readFile(linked), original);
-    assert.deepEqual((await readdir(path.dirname(file))).filter((name) => name.endsWith(".tmp")), []);
+    assert.match(body, /Question: Another question\?/);
+    assert.match(body, /Draft rule: Use one link\./);
+    assert.deepEqual(await readdir(path.dirname(file)), before);
   } finally {
     await assertPathWithin({ root: os.tmpdir(), candidate: outside });
     await rm(outside, { recursive: true, force: true });

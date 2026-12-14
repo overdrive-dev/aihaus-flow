@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { access, chmod, lstat, mkdir, readdir, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { assertPathWithin, readSafeFile } from "./path-safety.mjs";
+import { assertDirectoryWithin, assertPathWithin, readSafeFile, sameFile } from "./path-safety.mjs";
 import { resolveTaskTracker } from "./tracker-config.mjs";
 
 const minimumNodeMajor = 22;
@@ -630,51 +630,46 @@ function blockDeclaredSources(block, knownPaths) {
 
 async function topicMemoryFiles(repository, canonicalPaths, warnings) {
   const projectRoot = path.join(repository, ".aihaus", "memory", "project");
-  await assertPathWithin({ root: repository, candidate: projectRoot });
-  const rootInfo = await lstat(projectRoot).catch((error) => {
-    if (error.code === "ENOENT") return null;
-    throw error;
-  });
-  if (!rootInfo || !rootInfo.isDirectory() || rootInfo.isSymbolicLink()) return [];
-
   const files = [];
-  const rootEntries = (await readdir(projectRoot)).sort((left, right) => left.localeCompare(right));
-  for (const name of rootEntries) {
-    if (name.startsWith(".")) continue;
-    const candidate = path.join(projectRoot, name);
-    const info = await lstat(candidate).catch((error) => {
-      if (error.code === "ENOENT") return null;
-      throw error;
-    });
-    if (!info || info.isSymbolicLink()) continue;
-    await assertPathWithin({ root: repository, candidate });
-    if (info.isFile()) {
-      if (!name.toLowerCase().endsWith(".md") || name.toLowerCase() === "readme.md") continue;
-      const relative = `.aihaus/memory/project/${name}`;
-      if (!canonicalPaths.some((canonical) => samePath(canonical, relative))) files.push({ relative, file: candidate, info });
-    } else if (info.isDirectory()) {
-      const subEntries = (await readdir(candidate)).sort((left, right) => left.localeCompare(right));
-      for (const subName of subEntries) {
-        if (subName.startsWith(".") || !subName.toLowerCase().endsWith(".md") || subName.toLowerCase() === "readme.md") continue;
-        const subCandidate = path.join(candidate, subName);
-        const subInfo = await lstat(subCandidate).catch((error) => {
-          if (error.code === "ENOENT") return null;
-          throw error;
-        });
-        if (!subInfo || !subInfo.isFile() || subInfo.isSymbolicLink()) continue;
-        await assertPathWithin({ root: repository, candidate: subCandidate });
-        const relative = `.aihaus/memory/project/${name}/${subName}`;
-        files.push({ relative, file: subCandidate, info: subInfo });
+  const visited = new Set();
+
+  async function visit(directory) {
+    const info = await assertDirectoryWithin({ root: repository, candidate: directory });
+    if (!info) return;
+    const identity = `${info.dev}:${info.ino}`;
+    if (visited.has(identity)) return;
+    visited.add(identity);
+
+    const names = (await readdir(directory)).sort((left, right) => left.localeCompare(right));
+    if (!sameFile(info, await assertDirectoryWithin({ root: repository, candidate: directory }))) {
+      throw new Error("topic memory directory changed during refresh: " + path.relative(repository, directory));
+    }
+    for (const name of names) {
+      if (name.startsWith(".") || name.toLowerCase() === "readme.md") continue;
+      const file = path.join(directory, name);
+      const entry = await lstat(file).catch((error) => {
+        if (error.code === "ENOENT") return null;
+        throw error;
+      });
+      if (!entry || entry.isSymbolicLink()) continue;
+      await assertPathWithin({ root: projectRoot, candidate: file });
+      if (entry.isDirectory()) {
+        await visit(file);
+        continue;
       }
+      if (!entry.isFile() || !name.toLowerCase().endsWith(".md")) continue;
+      const relative = normalize(path.relative(repository, file));
+      if (canonicalPaths.some((canonical) => samePath(canonical, relative))) continue;
+
+      const reason = entry.nlink > 1 ? "is hard-linked"
+        : entry.size > maximumHashedBytes ? "exceeds " + maximumHashedBytes + " bytes" : null;
+      if (reason) warnings.push("topic memory page " + reason + " and was not read: " + relative);
+      files.push({ relative, file, readable: !reason });
     }
   }
 
-  return files.map(({ relative, file, info }) => {
-    const reason = info.nlink > 1 ? "is hard-linked"
-      : info.size > maximumHashedBytes ? "exceeds " + maximumHashedBytes + " bytes" : null;
-    if (reason) warnings.push("topic memory page " + reason + " and was not read: " + relative);
-    return { relative, file, readable: !reason };
-  });
+  await visit(projectRoot);
+  return files;
 }
 
 async function topicMemoryPages(repository, sources, files) {

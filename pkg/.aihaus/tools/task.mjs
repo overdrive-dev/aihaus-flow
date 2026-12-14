@@ -3,12 +3,11 @@
 import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { constants, realpathSync } from "node:fs";
-import { access, chmod, mkdir, open, readdir, realpath, rename, rm, rmdir, unlink, writeFile } from "node:fs/promises";
+import { access, chmod, mkdir, open, readdir, realpath, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { setTimeout } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import {
-  assertDirectoryWithin, assertPathWithin, assertRegularFileWithin, readFileSnapshot, readSafeFile, sameFile, withSafeFile,
+  assertDirectoryWithin, assertPathWithin, assertRegularFileWithin, readSafeFile, sameFile,
 } from "./path-safety.mjs";
 import { validateEvidenceDocument } from "./evidence-validate.mjs";
 import { resolveTaskTracker } from "./tracker-config.mjs";
@@ -90,66 +89,7 @@ async function statusDirectory(repo, board, status) {
   return { directory, exists: Boolean(info) };
 }
 
-const taskOriginsPath = ".aihaus/state/task-origins.json";
-const maxOriginsBytes = 256 * 1024;
-const maxLinkedCardBytes = 1024 * 1024;
 const exclusiveWrite = constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | (constants.O_NOFOLLOW ?? 0);
-
-async function readTaskOrigins(repo) {
-  const file = await readSafeFile(repo, path.join(repo, taskOriginsPath), { maxBytes: maxOriginsBytes });
-  if (!file) return {};
-  const origins = JSON.parse(file.bytes.toString("utf8"));
-  if (!origins || typeof origins !== "object" || Array.isArray(origins)) throw new Error("invalid " + taskOriginsPath);
-  return origins;
-}
-
-function hasTaskOrigin(origins, id, info) {
-  return Object.hasOwn(origins, id) &&
-    origins[id]?.dev === String(info.dev) && origins[id]?.ino === String(info.ino);
-}
-
-async function saveTaskOrigins(repo, file, origins) {
-  const text = JSON.stringify(origins) + "\n";
-  if (Buffer.byteLength(text) > maxOriginsBytes) throw new Error(taskOriginsPath + " exceeds " + maxOriginsBytes + " bytes");
-  await assertRegularFileWithin({ root: repo, candidate: file });
-  await replaceFile(file, text, 0o600);
-}
-
-async function withTaskOrigins(repo, update) {
-  const file = path.join(repo, taskOriginsPath);
-  const directory = path.dirname(file);
-  const lock = file + ".lock";
-  await assertDirectoryWithin({ root: repo, candidate: directory });
-  await mkdir(directory, { recursive: true });
-  // Serialize read-modify-write of the shared origin registry.
-  for (let attempt = 0; ; attempt++) {
-    await assertDirectoryWithin({ root: repo, candidate: directory });
-    try {
-      await mkdir(lock);
-      break;
-    } catch (error) {
-      if (error.code !== "EEXIST") throw error;
-      if (attempt === 80) throw new Error("task origins are locked; retry after the current update");
-      await setTimeout(50);
-    }
-  }
-  const lockInfo = await assertDirectoryWithin({ root: repo, candidate: lock });
-  if (!lockInfo) throw new Error("task origins lock disappeared");
-  let completed = false;
-  try {
-    const result = await update(file);
-    completed = true;
-    return result;
-  } finally {
-    try {
-      const current = await assertDirectoryWithin({ root: repo, candidate: lock });
-      if (!sameFile(lockInfo, current)) throw new Error("task origins lock changed during the update");
-      await rmdir(lock);
-    } catch (error) {
-      if (completed) process.stderr.write(JSON.stringify({ warning: "task origins lock cleanup failed: " + error.message }) + "\n");
-    }
-  }
-}
 
 async function createTask(repo, { title, room, externalId }) {
   const taskLocation = await taskBoard(repo);
@@ -178,26 +118,7 @@ async function createTask(repo, { title, room, externalId }) {
     ? `external_id: ${JSON.stringify(normalizedExternalId)}\n`
     : "";
   const body = `---\nid: ${id}\nroom: ${room}\n${externalIdField}created: ${created}\n---\n\n# Goal\n\n${normalizedTitle}\n\n## Acceptance\n\n- [ ] Define executable acceptance evidence.\n\n## Context\n\n## Owned files\n\n## Business-rule gaps\n\n## Log\n\n## Evidence\n`;
-  await withTaskOrigins(repo, async (stateFile) => {
-    const origins = await readTaskOrigins(repo);
-    await assertRegularFileWithin({ root: repo, candidate: destination });
-    const handle = await open(destination, exclusiveWrite, 0o666);
-    let info;
-    try {
-      try {
-        info = await handle.stat({ bigint: true });
-        await handle.writeFile(body, "utf8");
-      } finally {
-        await handle.close();
-      }
-      origins[id] = { dev: String(info.dev), ino: String(info.ino) };
-      await saveTaskOrigins(repo, stateFile, origins);
-    } catch (error) {
-      const current = await assertRegularFileWithin({ root: repo, candidate: destination }).catch(() => null);
-      if (info && sameFile(info, current)) await unlink(destination).catch(() => {});
-      throw error;
-    }
-  });
+  await writeFile(destination, body, { encoding: "utf8", flag: exclusiveWrite });
   return {
     ok: true,
     id,
@@ -239,33 +160,7 @@ function frontmatterString(front, field) {
   }
 }
 
-async function isCreatedCard(repo, front, body, fileId) {
-  const room = frontmatterField(front, "room");
-  const created = frontmatterField(front, "created");
-  if (front.match(/^(?:id|room|created):/gm)?.length !== 3 ||
-      frontmatterField(front, "id") !== fileId || !room ||
-      !created || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/.test(created) ||
-      !/^# Goal[ \t]*\r?$/m.test(body) || !/^## Acceptance[ \t]*\r?$/m.test(body)) {
-    return false;
-  }
-  const date = new Date(created);
-  if (!Number.isFinite(date.getTime()) || date.toISOString().slice(0, 19) !== created.slice(0, 19)) return false;
-  return roomExists(repo, room).catch(() => false);
-}
-
-function readCardForReplacement(repo, file, id) {
-  return withSafeFile(repo, file, { rejectHardLinks: false }, async (handle, info) => {
-    if (info.nlink === 1n) return { bytes: await handle.readFile(), info };
-    const relative = path.relative(repo, file);
-    const origins = await readTaskOrigins(repo).catch(() => ({}));
-    if (!hasTaskOrigin(origins, id, info)) throw new Error("refusing hard-linked file: " + relative);
-    if (info.size > maxLinkedCardBytes) throw new Error("file exceeds " + maxLinkedCardBytes + " bytes: " + relative);
-    const bytes = await readFileSnapshot(handle, Number(info.size), relative);
-    return { bytes, info };
-  });
-}
-
-async function tasks({ repo, board }, { linkedTaskId } = {}) {
+async function tasks({ repo, board }, { includeCardFor } = {}) {
   const result = [];
   for (const status of statuses) {
     const { directory, exists: present } = await statusDirectory(repo, board, status);
@@ -278,17 +173,11 @@ async function tasks({ repo, board }, { linkedTaskId } = {}) {
       if (!file.endsWith(".md")) continue;
       const full = path.join(directory, file);
       const fileId = path.basename(file, ".md");
-      const card = fileId === linkedTaskId
-        ? await readCardForReplacement(repo, full, linkedTaskId)
-        : await readSafeFile(repo, full);
+      const card = await readSafeFile(repo, full);
       if (!card) continue;
       const content = card.bytes.toString("utf8");
       const header = content.match(/^\uFEFF?---\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/);
       const front = header?.[1] ?? "";
-      if (card.info.nlink > 1n &&
-          !(header && await isCreatedCard(repo, front, content.slice(header[0].length), fileId))) {
-        throw new Error("refusing hard-linked file: " + path.relative(repo, full));
-      }
       const id = frontmatterField(front, "id") || fileId;
       const room = frontmatterField(front, "room");
       const externalId = frontmatterString(front, "external_id");
@@ -300,21 +189,18 @@ async function tasks({ repo, board }, { linkedTaskId } = {}) {
         ...(externalId ? { external_id: externalId } : {}),
         status,
         file: path.relative(repo, full),
-        ...(linkedTaskId === id || linkedTaskId === fileId ? { content, info: card.info } : {}),
+        ...(includeCardFor === id || includeCardFor === fileId ? { content, info: card.info } : {}),
       });
     }
   }
   return result.sort((left, right) => left.id.localeCompare(right.id));
 }
 
-async function locateTask(repo, id, { replaceLinkedCard = false } = {}) {
+async function locateTask(repo, id, { includeCard = false } = {}) {
   if (!id) throw new Error("task ID is required");
   const taskLocation = await taskBoard(repo);
   const { board } = taskLocation;
-  // Legacy question/answer replace the named card atomically, leaving its other hard link intact.
-  // See tests/contracts/task-tool.test.mjs (question and answer replace hard-linked task files).
-  const linkedTaskId = replaceLinkedCard ? id : undefined;
-  const matches = (await tasks(taskLocation, { linkedTaskId }))
+  const matches = (await tasks(taskLocation, { includeCardFor: includeCard ? id : undefined }))
     .filter((task) => task.id === id || path.basename(task.file, ".md") === id);
   if (matches.length !== 1) throw new Error(`expected exactly one task for ${id}; found ${matches.length}`);
   const file = path.join(repo, matches[0].file);
@@ -406,56 +292,24 @@ async function validateCompletion(content, repo) {
   }
 }
 
-async function replaceFile(file, content, mode, prepareRename) {
-  // Rename a sibling temp file over the destination so other hard links stay unchanged.
+async function replaceFile(repo, file, content, info) {
+  const current = await assertRegularFileWithin({ root: repo, candidate: file });
+  if (!sameFile(info, current)) throw new Error("task changed before replacement: " + path.relative(repo, file));
+
   const temporary = path.join(path.dirname(file), `.${path.basename(file)}.${randomBytes(6).toString("hex")}.tmp`);
   const handle = await open(temporary, exclusiveWrite, 0o600);
   try {
-    let info;
     try {
       await handle.writeFile(content, "utf8");
-      if (prepareRename) info = await handle.stat({ bigint: true });
     } finally {
       await handle.close();
     }
-    await chmod(temporary, mode & 0o7777);
-    if (prepareRename) await prepareRename(info);
+    await chmod(temporary, Number(info.mode) & 0o7777);
     await rename(temporary, file);
   } catch (error) {
     await rm(temporary, { force: true });
     throw error;
   }
-}
-
-async function replaceTaskFile(repo, file, content, info) {
-  const id = path.basename(file, ".md");
-  const registry = await assertRegularFileWithin({ root: repo, candidate: path.join(repo, taskOriginsPath) }).catch(() => null);
-  if (!registry && info.nlink === 1n) return replaceFile(file, content, Number(info.mode));
-
-  await withTaskOrigins(repo, async (stateFile) => {
-    const current = await assertRegularFileWithin({ root: repo, candidate: file, rejectHardLinks: false });
-    if (!sameFile(info, current)) throw new Error("task changed before replacement: " + path.relative(repo, file));
-    const origins = await readTaskOrigins(repo).catch(() => ({}));
-    if (!hasTaskOrigin(origins, id, info)) {
-      if (current.nlink > 1n) throw new Error("refusing hard-linked file: " + path.relative(repo, file));
-      return replaceFile(file, content, Number(info.mode));
-    }
-    const previous = origins[id];
-    let originUpdated = false;
-    try {
-      await replaceFile(file, content, Number(info.mode), async (replacement) => {
-        origins[id] = { dev: String(replacement.dev), ino: String(replacement.ino) };
-        await saveTaskOrigins(repo, stateFile, origins);
-        originUpdated = true;
-      });
-    } catch (error) {
-      if (originUpdated) {
-        origins[id] = previous;
-        await saveTaskOrigins(repo, stateFile, origins);
-      }
-      throw error;
-    }
-  });
 }
 
 function oneLine(value, field) {
@@ -465,7 +319,7 @@ function oneLine(value, field) {
 }
 
 async function addQuestion(repo, id, text) {
-  const { file, task, content: original, info } = await locateTask(repo, id, { replaceLinkedCard: true });
+  const { file, task, content: original, info } = await locateTask(repo, id, { includeCard: true });
   const question = oneLine(text, "--text");
   const questionId = `Q-${randomBytes(3).toString("hex")}`;
   let content = original;
@@ -479,12 +333,12 @@ async function addQuestion(repo, id, text) {
   content = nextHeading < 0
     ? `${content.trimEnd()}${insertion}`
     : `${content.slice(0, nextHeading).trimEnd()}${insertion}\n${content.slice(nextHeading + 1)}`;
-  await replaceTaskFile(repo, file, content, info);
+  await replaceFile(repo, file, content, info);
   return { ok: true, id: task.id, question: questionId, file: path.relative(repo, file) };
 }
 
 async function answerQuestion(repo, id, questionId, answerText, draftRuleText) {
-  const { file, task, content, info } = await locateTask(repo, id, { replaceLinkedCard: true });
+  const { file, task, content, info } = await locateTask(repo, id, { includeCard: true });
   const question = oneLine(questionId, "--question");
   const answer = oneLine(answerText, "--text");
   const draftRule = oneLine(draftRuleText, "--draft-rule");
@@ -498,7 +352,7 @@ async function answerQuestion(repo, id, questionId, answerText, draftRuleText) {
   const answered = block
     .replace(/^Answer: pending(?=\r?$)/m, () => `Answer: ${answer}`)
     .replace(/^Draft rule: pending(?=\r?$)/m, () => `Draft rule: ${draftRule}`);
-  await replaceTaskFile(repo, file, `${content.slice(0, start)}${answered}${content.slice(end)}`, info);
+  await replaceFile(repo, file, `${content.slice(0, start)}${answered}${content.slice(end)}`, info);
   return { ok: true, id: task.id, question, draft_rule: draftRule, promoted: false, file: path.relative(repo, file) };
 }
 

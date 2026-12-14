@@ -334,27 +334,47 @@ test("A1 refresh excludes hard-linked source and canonical memory content", () =
 test("A1 refresh preserves large and linked topic pages in all modes", () => withRepo(async (repo, sandbox) => {
   setup(repo);
   const memory = ".aihaus/memory/project/";
-  const operations = memory + "operacoes.md";
-  const linkedTopic = memory + "equipes/plantao.md";
-  const smallTopic = memory + "pequena.md";
+  const operations = memory + "equipes/suporte/plantao.md";
+  const linkedTopic = memory + "equipes/turnos/noturno.md";
+  const smallTopic = memory + "equipes/turnos/pequena.md";
+  const rootTopic = memory + "operacoes.md";
   const index = await put(repo, memory + "README.md",
-    "# Project memory\n\n- [Operações](operacoes.md)\n- [Plantão](equipes/plantao.md)\n");
+    "# Project memory\n\n- [Plantão](equipes/suporte/plantao.md)\n- [Turno noturno](equipes/turnos/noturno.md)\n");
   const indexBefore = await readFile(index);
   const note = "# Operações\n\n- Discuss the operating guide.\n";
   const large = await put(repo, operations, note + " ".repeat(1024 * 1024 + 1 - Buffer.byteLength(note)));
   const before = await readFile(large);
   assert.equal(before.length, 1048577);
   const sibling = await put(sandbox, "plantao.md", "# Plantão\n\n- Document the handoff.\n");
-  await mkdir(path.dirname(path.join(repo, linkedTopic)));
+  await mkdir(path.dirname(path.join(repo, linkedTopic)), { recursive: true });
   await link(sibling, path.join(repo, linkedTopic));
   const linkedBefore = await readFile(sibling);
-  await put(repo, smallTopic, "# Small topic\n\n- Discuss the operating guide.\n");
+  await put(repo, smallTopic, "# Small topic\n\n- Discuss `removed-source.mjs`.\n");
+  await put(repo, rootTopic, "# Operations\n");
+  const ignored = [
+    memory + "equipes/turnos/README.md",
+    memory + "equipes/turnos/.hidden.md",
+    memory + "equipes/.private/topic.md",
+  ];
+  for (const page of ignored) await put(repo, page, "# Ignored\n");
+  const directoryKind = process.platform === "win32" ? "junction" : "dir";
+  const alias = memory + "equipes/turnos/alias";
+  await symlink(path.join(repo, memory, "equipes/suporte"), path.join(repo, alias), directoryKind);
+  const cycle = memory + "equipes/turnos/cycle";
+  await symlink(path.join(repo, memory), path.join(repo, cycle), directoryKind);
+  const outside = memory + "equipes/turnos/outside";
+  await symlink(sandbox, path.join(repo, outside), directoryKind);
+  if (process.platform !== "win32") {
+    const fileLink = memory + "equipes/turnos/file-link.md";
+    await symlink(large, path.join(repo, fileLink), "file");
+    ignored.push(fileLink);
+  }
 
   for (const [args, mode] of [[["--status"], "status"], [["--dry-run"], "dry-run"], [[], "apply"]]) {
     const result = json(refresh(repo, args));
     assert.equal(result.mode, mode);
     assert.equal(result.memory.targets.length, 8);
-    for (const relative of [operations, linkedTopic, smallTopic]) {
+    for (const relative of [operations, linkedTopic, smallTopic, rootTopic]) {
       assert.ok(result.preserved.includes(relative), mode + ": " + relative);
       assert.ok(!result.memory.targets.some(({ path }) => path === relative));
     }
@@ -364,6 +384,13 @@ test("A1 refresh preserves large and linked topic pages in all modes", () => wit
     assert.deepEqual(await readFile(sibling), linkedBefore);
     assert.deepEqual(await readFile(path.join(repo, linkedTopic)), linkedBefore);
     assert.deepEqual(await readFile(index), indexBefore);
+    assert.ok(!result.preserved.some((relative) =>
+      ignored.includes(relative) || [alias, cycle, outside].some((link) => relative.startsWith(link + "/"))));
+    if (mode === "status") {
+      const stalePages = result.status.staleClaims.map(({ page }) => page);
+      assert.ok(stalePages.includes(smallTopic));
+      assert.ok(!stalePages.includes(operations) && !stalePages.includes(linkedTopic));
+    }
   }
 }));
 
@@ -430,116 +457,65 @@ test("A1 task room is a simple identifier and has a regular context file", () =>
   assert.deepEqual(json(tool(repo, "task", ["list"])), { ok: true, tasks: [] });
 }));
 
-test("A1 task list and move reject linked cards while question and answer replace only the named card", () => withRepo(async (repo, sandbox) => {
-  setup(repo);
-  const created = json(tool(repo, "task", ["create", "--title", "Fixture task", "--room", "feature"]));
-  const card = path.join(repo, created.file);
-  const linked = path.join(sandbox, "card.md");
-  await link(card, linked);
-  const original = await readFile(linked);
-  assert.match(tool(repo, "task", ["list"], 2).stderr, /hard-linked file/);
-  assert.match(tool(repo, "task", ["move", created.id, "todo"], 2).stderr, /hard-linked file/);
-  const asked = json(tool(repo, "task", ["question", created.id, "--text", "Fixture question?"]));
-  assert.deepEqual(await readFile(linked), original);
-  const linkedQuestion = path.join(sandbox, "question.md");
-  await link(card, linkedQuestion);
-  const originalQuestion = await readFile(linkedQuestion);
-  tool(repo, "task", ["answer", created.id, "--question", asked.question, "--text", "Yes", "--draft-rule", "Fixture rule."]);
-  assert.deepEqual(await readFile(linkedQuestion), originalQuestion);
-  assert.match(await readFile(card, "utf8"), /Draft rule: Fixture rule\./);
-  const info = await lstat(card, { bigint: true });
-  const origins = JSON.parse(await readFile(path.join(repo, ".aihaus/state/task-origins.json"), "utf8"));
-  assert.deepEqual(origins[created.id], { dev: String(info.dev), ino: String(info.ino) });
-}));
-
-test("A1 question and answer refuse linked files without the required card structure", () => withRepo(async (repo, sandbox) => {
-  setup(repo);
-  const id = "T-fake";
-  const card = path.join(repo, board, "backlog", id + ".md");
-  const genuineShape = "---\nid: T-fake\nroom: feature\ncreated: 2026-12-14T12:00:00.000Z\n---\n\n# Goal\n\nFixture\n\n## Acceptance\n\n- [ ] Verify fixture\n";
-  const commands = [
-    ["question", id, "--text", "Fixture question?"],
-    ["answer", id, "--question", "Q-fixture", "--text", "Yes", "--draft-rule", "Fixture rule"],
-  ];
-  const cases = [
-    "Arbitrary external fixture\n",
-    genuineShape.replace("id: T-fake", "id: T-other"),
-    genuineShape.replace("room: feature", "room: unknown"),
-    genuineShape.replace("2026-12-14", "2026-02-30"),
-    genuineShape.replace("## Acceptance", "## Other"),
-  ];
-  for (const [index, content] of cases.entries()) {
-    const sibling = await put(sandbox, "outside-" + index + ".md", content);
-    await link(sibling, card);
-    for (const args of commands) {
-      assert.match(tool(repo, "task", args, 2).stderr, /refusing hard-linked file:.*T-fake\.md/);
-      assert.equal(await readFile(card, "utf8"), content);
-      assert.equal(await readFile(sibling, "utf8"), content);
-      assert.equal((await lstat(card)).nlink, 2);
-    }
-    await unlink(card);
-  }
-}));
-
-test("A1 question and answer refuse structurally valid linked cards without a matching local origin before reading", () => withRepo(async (repo, sandbox) => {
+test("A1 task commands refuse a linked card before reading its contents", () => withRepo(async (repo, sandbox) => {
   setup(repo);
   const script = path.join(repo, ".aihaus/tools/task.mjs");
-  const [local, second] = (await Promise.all(["Local fixture", "Second fixture"].map((title) =>
-    exec(process.execPath, [script, "create", "--title", title, "--room", "feature"], { cwd: repo })))).map(json);
-  const localFile = path.join(repo, local.file);
-  const provenance = ".aihaus/state/task-origins.json";
-  const archivedLocal = path.join(sandbox, "original-local.md");
-  // Keep the local inode allocated while the fixture occupies its old path.
-  await rename(localFile, archivedLocal);
-  const ids = [local.id, "T-unregistered"];
-  for (const id of ids) {
-    const relative = board + "/backlog/" + id + ".md";
-    const card = path.join(repo, relative);
-    const text = "---\nid: " + id + "\nroom: feature\ncreated: 2026-12-14T12:00:00.000Z\n---\n\n# Goal\n\nExternal fixture\n\n## Acceptance\n\n- [ ] Verify fixture\n\n## Business-rule gaps\n\n### Q-fixture\n\nQuestion: Ready?\n\nAnswer: pending\n\nDraft rule: pending\n";
-    const otherProject = await put(sandbox, "other-project/" + id + ".md", text);
-    await link(otherProject, card);
+  const id = "T-external";
+  const card = path.join(repo, board, "backlog", id + ".md");
+  const text = "---\nid: " + id + "\nroom: feature\ncreated: 2026-12-14T12:00:00.000Z\n---\n\n# Goal\n\nExternal fixture\n\n## Acceptance\n\n- [ ] Verify fixture\n\n## Business-rule gaps\n\n### Q-fixture\n\nQuestion: Ready?\n\nAnswer: pending\n\nDraft rule: pending\n";
+  const otherProject = await put(sandbox, "other-project/" + id + ".md", text);
+  await link(otherProject, card);
+  const before = await readFile(otherProject);
+  const entries = await readdir(path.dirname(card));
 
-    const withoutCardReads = [
-      'import fs from "node:fs";',
-      'import path from "node:path";',
-      'import { syncBuiltinESMExports } from "node:module";',
-      'const open = fs.promises.open;',
-      'fs.promises.open = async (file, ...args) => {',
-      '  const handle = await open(file, ...args);',
-      '  if (path.resolve(file) === ' + JSON.stringify(card) + ') {',
-      '    handle.read = handle.readFile = () => { throw new Error("unexpected card read"); };',
-      '  }',
-      '  return handle;',
-      '};',
-      'syncBuiltinESMExports();',
-    ].join("\n");
-    const hook = "data:text/javascript," + encodeURIComponent(withoutCardReads);
-    for (const args of [
-      ["question", id, "--text", "Fixture question?"],
-      ["answer", id, "--question", "Q-fixture", "--text", "Yes", "--draft-rule", "Fixture rule"],
-    ]) {
-      const refused = run(process.execPath, ["--import", hook, script, ...args], repo, 2);
-      assert.match(JSON.parse(refused.stderr).error, /^refusing hard-linked file:/);
-      assert.equal(await readFile(card, "utf8"), text);
-      assert.equal(await readFile(otherProject, "utf8"), text);
-      assert.equal((await lstat(card)).nlink, 2);
-    }
-    await unlink(card);
+  const withoutCardReads = [
+    'import fs from "node:fs";',
+    'import path from "node:path";',
+    'import { syncBuiltinESMExports } from "node:module";',
+    'const target = ' + JSON.stringify(card) + ';',
+    'const readFile = fs.promises.readFile;',
+    'fs.promises.readFile = (file, ...args) => {',
+    '  if (typeof file === "string" && path.resolve(file) === target) throw new Error("unexpected card read");',
+    '  return readFile(file, ...args);',
+    '};',
+    'const open = fs.promises.open;',
+    'fs.promises.open = async (file, ...args) => {',
+    '  const handle = await open(file, ...args);',
+    '  if (path.resolve(file) === target) {',
+    '    handle.read = handle.readFile = () => { throw new Error("unexpected card read"); };',
+    '  }',
+    '  return handle;',
+    '};',
+    'syncBuiltinESMExports();',
+  ].join("\n");
+  const hook = "data:text/javascript," + encodeURIComponent(withoutCardReads);
+  for (const args of [
+    ["question", id, "--text", "Fixture question?"],
+    ["answer", id, "--question", "Q-fixture", "--text", "Yes", "--draft-rule", "Fixture rule"],
+    ["list"],
+    ["move", id, "todo"],
+  ]) {
+    const refused = run(process.execPath, ["--import", hook, script, ...args], repo, 2);
+    assert.match(JSON.parse(refused.stderr).error, /^refusing hard-linked file:/);
+    assert.deepEqual(await readFile(card), before);
+    assert.deepEqual(await readFile(otherProject), before);
+    assert.equal((await lstat(card)).nlink, 2);
+    assert.deepEqual(await readdir(path.dirname(card)), entries);
   }
-  const registry = path.join(repo, provenance);
-  const origins = JSON.parse(await readFile(registry, "utf8"));
-  for (const [task, file] of [[local, archivedLocal], [second, path.join(repo, second.file)]]) {
-    const info = await lstat(file, { bigint: true });
-    assert.deepEqual(origins[task.id], { dev: String(info.dev), ino: String(info.ino) });
-  }
-  if (process.platform !== "win32") assert.equal((await lstat(registry)).mode & 0o777, 0o600);
-  await rename(archivedLocal, localFile);
-  await link(localFile, path.join(sandbox, "local-card.md"));
-  const copy = path.join(sandbox, "linked-registry.json");
-  await link(registry, copy);
-  assert.match(tool(repo, "task", ["question", local.id, "--text", "Fixture question?"], 2).stderr,
-    /refusing hard-linked file:.*\.md/);
-  assert.deepEqual(JSON.parse(await readFile(copy, "utf8")), origins);
+  assert.deepEqual(await readdir(path.join(repo, ".aihaus/state")), []);
+}));
+
+test("A1 task creation and updates work without auxiliary state", () => withRepo(async (repo) => {
+  setup(repo);
+  const script = path.join(repo, ".aihaus/tools/task.mjs");
+  const created = await Promise.all(["First fixture", "Second fixture"].map((title) =>
+    exec(process.execPath, [script, "create", "--title", title, "--room", "feature"], { cwd: repo }).then(json)));
+  const listed = json(tool(repo, "task", ["list"])).tasks;
+  assert.deepEqual(listed.map(({ id }) => id).sort(), created.map(({ id }) => id).sort());
+  const asked = json(tool(repo, "task", ["question", created[0].id, "--text", "Fixture question?"]));
+  tool(repo, "task", ["answer", created[0].id, "--question", asked.question, "--text", "Yes", "--draft-rule", "Fixture rule"]);
+  assert.match(await readFile(path.join(repo, created[0].file), "utf8"), /Draft rule: Fixture rule/);
+  assert.deepEqual(await readdir(path.join(repo, ".aihaus/state")), []);
 }));
 
 test("A1 task completion accepts legacy-sized PASS evidence and refuses linked or oversized artifacts", () => withRepo(async (repo, sandbox) => {
