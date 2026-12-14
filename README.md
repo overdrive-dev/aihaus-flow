@@ -89,13 +89,13 @@ tag you are installing, not the copy from `main`.
 
 ## Set up from a GitHub Release
 
-Current published release (`v1.18.0`):
+Current published release (`v1.19.0`):
 
 ```bash
-npm exec --yes --package=https://github.com/overdrive-dev/aihaus-flow/releases/download/v1.18.0/aihaus-flow-v1.18.0.tgz -- aihaus init --target . --json
+npm exec --yes --package=https://github.com/overdrive-dev/aihaus-flow/releases/download/v1.19.0/aihaus-flow-v1.19.0.tgz -- aihaus init --target . --json
 ```
 
-For another release, replace both occurrences of `v1.18.0` with the same tag.
+For another release, replace both occurrences of `v1.19.0` with the same tag.
 
 This is the go-to command for both the first setup and later updates. npm keeps
 the executable package in its cache; aihaus itself is installed as ordinary
@@ -550,9 +550,9 @@ so worktrees and clones do not silently miss it. When an accepted project
 decision records `Task authority: external` in `decisions.md` or
 `procedures.md`, setup skips recreating empty `memory/kanban/*` folders and
 `task.mjs` rejects write commands so agents cannot create shadow file tasks.
-The candidate adds explicit `task_tracker` or `gestor_tarefas` configuration
+v1.19.0 adds explicit `task_tracker` or `gestor_tarefas` configuration
 in `.aihaus/config.json`. An explicit selection takes precedence over the
-legacy marker. See the [candidate compatibility and rollback notes](docs/v1.19.0-compatibility.md).
+legacy marker. See the [v1.19.0 compatibility and rollback notes](docs/v1.19.0-compatibility.md).
 
 ## Install from source
 
