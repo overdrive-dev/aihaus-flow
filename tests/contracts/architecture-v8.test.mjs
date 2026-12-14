@@ -691,7 +691,7 @@ test("A1 refresh reports redirected sources as missing without probing the exter
   assert.doesNotMatch(output.stderr, /unexpected external source probe/);
 }));
 
-test("A1 refresh matches exact POSIX citations before stripping punctuation", { skip: process.platform === "win32" }, () => withRepo(async (repo) => {
+test("A1 refresh matches exact POSIX citations before stripping punctuation", { skip: process.platform === "win32" }, (t) => withRepo(async (repo) => {
   setup(repo);
   const original = "Reviewed fixture\n";
   const blob = run("git", ["hash-object", "-w", "--stdin"], repo, 0, original).stdout.trim();
@@ -710,6 +710,23 @@ test("A1 refresh matches exact POSIX citations before stripping punctuation", { 
     { page, source: dotted, reviewed, reason: "source-changed-since-review" },
     { page, source: colon, reviewed, reason: "source-missing" },
   ]);
+
+  await put(repo, colon, "Changed colon fixture\n");
+  run("git", ["add", "--", colon], repo);
+  for (const [citation, source] of [
+    ["./" + dotted, dotted],
+    ["./" + colon, colon],
+    [dotted + ":1-2", dotted],
+    ["./" + dotted + ":1-2", dotted],
+  ]) {
+    await t.test(citation, async () => {
+      await put(repo, page, "# Test fixture\n\n" + [citation, plain].map((name) =>
+        "- Source: `" + name + "` (reviewed " + reviewed + ").\n").join("\n"));
+      assert.deepEqual(json(refresh(repo)).status.staleClaims.filter((claim) => claim.page === page), [
+        { page, source, reviewed, reason: "source-changed-since-review" },
+      ]);
+    });
+  }
 }));
 
 test("A1 refresh keeps the identity of a missing literal POSIX source cited by hash", { skip: process.platform === "win32" }, () => withRepo(async (repo) => {

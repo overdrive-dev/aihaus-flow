@@ -559,14 +559,30 @@ const provenanceKeywordPattern = /\b(?:review(?:ed|s)?|verified|(?<!\breverted\s
 const commitTokenPattern = /\b[0-9a-f]{7,40}\b/gi;
 const blockSplitPattern = /\n\s*\n|\n(?=\s*(?:[-*+]|\d+\.)\s)/;
 
-function cleanCitedToken(token) {
-  return token.replace(/^\.\//, "").replace(/:\d+(?:-\d+)?$/, "").replace(/\.+$/, "");
-}
-
 function resolveCitedPath(token, knownPaths = null) {
-  if (knownPaths?.has(token)) return token;
-  const raw = cleanCitedToken(token);
-  return knownPaths?.has(raw) ? raw : normalize(raw);
+  const unprefixed = token.replace(/^(?:\.\/)+/, "");
+  const withoutLine = unprefixed.replace(/:\d+(?:-\d+)?$/, "");
+  const withoutTrailingDot = unprefixed.replace(/\.$/, "");
+  const withoutTrailingDotAndLine = withoutTrailingDot.replace(/:\d+(?:-\d+)?$/, "");
+  const withoutTrailingDots = unprefixed.replace(/\.+$/, "");
+  const withoutTrailingDotsAndLine = withoutTrailingDots.replace(/:\d+(?:-\d+)?$/, "");
+  const cleaned = withoutLine.replace(/\.+$/, "");
+  if (knownPaths) {
+    for (const candidate of [
+      token,
+      unprefixed,
+      withoutLine,
+      withoutTrailingDot,
+      withoutTrailingDotAndLine,
+      withoutTrailingDots,
+      withoutTrailingDotsAndLine,
+      withoutLine.replace(/\.$/, ""),
+      cleaned,
+    ]) {
+      if (knownPaths.has(candidate)) return candidate;
+    }
+  }
+  return normalize(cleaned).replace(/^(?:\.\/)+/, "");
 }
 
 function isSafeCitedPath(token) {
