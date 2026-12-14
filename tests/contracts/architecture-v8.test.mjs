@@ -19,11 +19,21 @@ const board = ".aihaus/memory/kanban";
 const exec = promisify(execFile);
 const native = { mode: "native", provider: null, source: "default" };
 
-function run(command, args, cwd, status = 0) {
-  const result = spawnSync(command, args, { cwd, encoding: "utf8" });
+function run(command, args, cwd, status = 0, input) {
+  const result = spawnSync(command, args, { cwd, encoding: "utf8", input });
   if (result.error) throw result.error;
   assert.equal(result.status, status, result.stderr || result.stdout);
   return result;
+}
+
+function fixtureTree(repo, entries) {
+  return run("git", ["mktree", "-z"], repo, 0, entries.join("\0") + "\0").stdout.trim();
+}
+
+function fixtureCommit(repo, entries) {
+  const tree = fixtureTree(repo, entries);
+  return run("git", ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.test",
+    "-c", "commit.gpgsign=false", "commit-tree", tree, "-m", "Reviewed fixtures"], repo).stdout.trim();
 }
 
 async function withRepo(callback) {
@@ -408,7 +418,10 @@ test("A1 refresh never enters sensitive topic directories or reads sensitive pag
   await put(repo, applicationSource, "export const rule = 1;\n");
   const sensitiveRootFile = ".aws/fixture.json";
   await put(repo, sensitiveRootFile, "{}\n");
-  run("git", ["add", "-f", "--", "README.md", applicationSource, privatePages[1], sensitiveRootFile], repo);
+  const sensitiveCodeDirectoryFile = "token.js/note.txt";
+  await put(repo, sensitiveCodeDirectoryFile, "Synthetic fixture\n");
+  run("git", ["add", "-f", "--", "README.md", applicationSource, privatePages[1],
+    sensitiveRootFile, sensitiveCodeDirectoryFile], repo);
   run("git", ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.test",
     "-c", "commit.gpgsign=false", "commit", "-qm", "Tracked fixtures"], repo);
   const reviewed = run("git", ["rev-parse", "HEAD"], repo).stdout.trim();
@@ -449,6 +462,9 @@ test("A1 refresh never enters sensitive topic directories or reads sensitive pag
     '    if (paths.some((name) => name.startsWith(".aihaus/") || (recursiveTree && name.startsWith(".aws/")))) {',
     '      throw new Error("Git inventory returned an excluded fixture path: " + args.slice(2, 4).join(" "));',
     '    }',
+    '    if (recursiveTree && paths.includes(' + JSON.stringify(sensitiveCodeDirectoryFile) + ')) {',
+    '      throw new Error("Git recursively listed a sensitive directory with a code extension");',
+    '    }',
     '  }',
     '  return result;',
     '};',
@@ -473,6 +489,77 @@ test("A1 refresh never enters sensitive topic directories or reads sensitive pag
       });
     }
   }
+}));
+
+function refreshWithTreeCheck(repo, check) {
+  const inspectTree = [
+    'import childProcess from "node:child_process";',
+    'import assert from "node:assert/strict";',
+    'import { syncBuiltinESMExports } from "node:module";',
+    'const spawnSync = childProcess.spawnSync;',
+    'childProcess.spawnSync = (command, args, options) => {',
+    '  const result = spawnSync(command, args, options);',
+    '  if (command === "git" && args[0] === "-C" && args[2] === "ls-tree" && args[3] === "-r" && result.status === 0) {',
+    '    (' + check.toString() + ')(args.slice(8), result.stdout.split("\\0").filter(Boolean), assert);',
+    '  }',
+    '  return result;',
+    '};',
+    'syncBuiltinESMExports();',
+  ].join("\n");
+  const hook = "data:text/javascript," + encodeURIComponent(inspectTree);
+  const script = path.join(repo, ".aihaus/tools/refresh.mjs");
+  return json(run(process.execPath, ["--import", hook, script, "--repo", repo, "--status", "--json"], repo));
+}
+
+test("A1 refresh never turns a historical root name with a backslash into a recursive selector", () => withRepo(async (repo) => {
+  setup(repo);
+  const blob = run("git", ["hash-object", "-w", "--stdin"], repo, 0, "Synthetic fixture\n").stdout.trim();
+  const tree = fixtureTree(repo, ["100644 blob " + blob + "\trule.mjs"]);
+  const reviewed = fixtureCommit(repo, [
+    "040000 tree " + tree + "\t.aihaus",
+    "040000 tree " + tree + "\tsrc",
+    "100644 blob " + blob + "\tsrc\\old.mjs",
+  ]);
+  const rawEntries = run("git", ["ls-tree", "--name-only", "-z", reviewed], repo).stdout.split("\0");
+  assert.ok(rawEntries.includes("src\\old.mjs"));
+  const page = ".aihaus/memory/project/operations.md";
+  await put(repo, page, "# Test fixture\n\n- Source: `src/rule.mjs` (reviewed " + reviewed + ").\n");
+
+  const result = refreshWithTreeCheck(repo, (selectors, paths, assert) => {
+    assert.deepEqual(selectors, [":(literal)src"]);
+    assert.ok(paths.includes("src/rule.mjs"));
+    assert.ok(!paths.some((name) => name.startsWith(".aihaus/")));
+  });
+  assert.deepEqual(result.status.staleClaims.find((claim) => claim.page === page), {
+    page, source: "src/rule.mjs", reviewed, reason: "source-missing",
+  });
+}));
+
+test("A1 refresh keeps reviewed Git queries bounded with a large historical root", () => withRepo(async (repo) => {
+  setup(repo);
+  const blob = run("git", ["hash-object", "-w", "--stdin"], repo, 0, "Synthetic fixture\n").stdout.trim();
+  const tree = fixtureTree(repo, ["100644 blob " + blob + "\trule.mjs"]);
+  const fileNames = Array.from({ length: 660 }, (_, index) =>
+    "fixture-document-with-a-long-root-name-" + String(index).padStart(3, "0") + ".md");
+  const directoryNames = Array.from({ length: 410 }, (_, index) =>
+    "fixture-directory-with-a-long-root-name-" + String(index).padStart(3, "0"));
+  const reviewed = fixtureCommit(repo, [
+    ...fileNames.map((name) => "100644 blob " + blob + "\t" + name),
+    ...directoryNames.map((name) => "040000 tree " + tree + "\t" + name),
+  ]);
+  const page = ".aihaus/memory/project/operations.md";
+  const sources = [fileNames[0], directoryNames[0] + "/rule.mjs", directoryNames.at(-1) + "/rule.mjs"];
+  await put(repo, page, "# Test fixture\n\n" + sources.map((source) =>
+    "- Source: `" + source + "` (reviewed " + reviewed + ").\n").join("\n"));
+
+  const result = refreshWithTreeCheck(repo, (selectors, _paths, assert) => {
+    const length = selectors.reduce((sum, selector) => sum + selector.length + 1, 0);
+    assert.ok(length <= 8000, "Git received " + length + " characters of pathspecs");
+    assert.ok(selectors.every((selector) => selector.startsWith(":(literal)fixture-directory-")));
+  });
+  assert.deepEqual(result.status.staleClaims.filter((claim) => claim.page === page), sources.map((source) => ({
+    page, source, reviewed, reason: "source-missing",
+  })));
 }));
 
 test("A1 refresh never reads a linked or oversized discovery packet", () => withRepo(async (repo, sandbox) => {

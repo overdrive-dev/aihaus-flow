@@ -694,6 +694,50 @@ async function topicMemoryPages(repository, sources, files) {
   return pages;
 }
 
+function reviewedPaths(repository, reviewed) {
+  const paths = new Set();
+  const allowedTopTrees = [];
+  const rootEntries = git(repository, ["ls-tree", "-z", reviewed], true) ?? "";
+  for (const record of rootEntries.split("\0")) {
+    const separator = record.indexOf("\t");
+    if (separator < 0) continue;
+    const header = record.slice(0, separator).match(/^[0-7]{6} (tree|blob|commit) [0-9a-f]{40}(?:[0-9a-f]{24})?$/);
+    const rawName = record.slice(separator + 1);
+    if (!header || !rawName || rawName === "." || rawName === ".." || /[\\/]/.test(rawName)) continue;
+    if (isInternal(rawName)) continue;
+    if (header[1] === "tree") {
+      if (!isSensitive(rawName + "/_")) allowedTopTrees.push(rawName);
+    } else if (!isSensitive(rawName)) {
+      paths.add(rawName);
+    }
+  }
+
+  // Leave room for Git's fixed arguments and Windows quoting.
+  const maximumBatchLength = 8000;
+  const batches = [];
+  let batch = [];
+  let batchLength = 0;
+  for (const rawName of allowedTopTrees) {
+    const selector = ":(literal)" + rawName;
+    const selectorLength = selector.length + 3;
+    if (batch.length && batchLength + selectorLength > maximumBatchLength) {
+      batches.push(batch);
+      batch = [];
+      batchLength = 0;
+    }
+    batch.push(selector);
+    batchLength += selectorLength;
+  }
+  if (batch.length) batches.push(batch);
+
+  for (const selectors of batches) {
+    for (const relative of gitPaths(repository, ["ls-tree", "-r", "--name-only", "-z", reviewed, "--", ...selectors], true)) {
+      if (!isInternal(relative) && !isSensitive(relative)) paths.add(relative);
+    }
+  }
+  return paths;
+}
+
 async function staleClaimsFor(repository, packet, topicFiles) {
   const claims = [];
   const commitCache = new Map();
@@ -721,14 +765,8 @@ async function staleClaimsFor(repository, packet, topicFiles) {
     const knownPaths = new Set(currentSources.keys());
     for (const reviewed of allPageCommits) {
       if (!reviewCache.has(reviewed)) {
-        const allowedTopEntries = gitPaths(repository, ["ls-tree", "--name-only", "-z", reviewed], true)
-          .filter((entry) => !isInternal(entry) && !isSensitive(entry) && !sensitiveSegments.has(entry.toLowerCase()))
-          .map((entry) => ":(literal)" + entry);
-        const paths = allowedTopEntries.length
-          ? gitPaths(repository, ["ls-tree", "-r", "--name-only", "-z", reviewed, "--", ...allowedTopEntries], true)
-          : [];
         reviewCache.set(reviewed, {
-          paths: new Set(paths),
+          paths: reviewedPaths(repository, reviewed),
           changed: new Set(gitPaths(repository, ["diff", "--no-renames", "--name-only", "-z", reviewed, ...sourcePathspec], true)),
         });
       }
