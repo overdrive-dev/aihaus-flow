@@ -83,7 +83,6 @@ const externalAuthorityPattern = new RegExp(fieldPrefix + "task authority" + fie
 
 async function decisionLayout(handle, size, source) {
   const bytes = Buffer.alloc(decisionChunkBytes);
-  const decoder = new TextDecoder("utf-8", { fatal: true });
   let lastCommentClose = -1;
   let trailing = "";
   let start = 0;
@@ -91,11 +90,7 @@ async function decisionLayout(handle, size, source) {
     const length = Math.min(decisionChunkBytes, size - offset);
     await readExactly(handle, bytes, length, offset, source);
     if (offset === 0 && bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) start = 3;
-    try {
-      decoder.decode(bytes.subarray(0, length), { stream: offset + length < size });
-    } catch {
-      throw new Error(source + ": invalid UTF-8");
-    }
+    // Legacy Markdown permits malformed UTF-8. Line prefixes decode with replacement.
     const probe = trailing + bytes.toString("latin1", 0, length);
     const close = probe.lastIndexOf("-->");
     if (close !== -1) lastCommentClose = offset - trailing.length + close;

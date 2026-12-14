@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 import { cp, lstat, mkdir, readFile, readdir, realpath, rm, rmdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { assertPathWithin } from "./.aihaus/tools/path-safety.mjs";
+import { assertPathWithin, readSafeFile } from "./.aihaus/tools/path-safety.mjs";
 import { resolveTaskTracker } from "./.aihaus/tools/tracker-config.mjs";
 
 const packageRoot = path.dirname(fileURLToPath(import.meta.url));
@@ -677,12 +677,28 @@ async function install(target, { check = false, force = false, cachedPreflight =
   const warnings = [];
   const instructionWarnings = [];
   const override = path.join(repositoryRoot, "AGENTS.override.md");
-  if (await entryKind(override) === "file" && (await readFile(override, "utf8")).trim()) {
-    instructionWarnings.push({
-      path: "AGENTS.override.md",
-      reason: "Codex loads this non-empty override instead of AGENTS.md; the installed aihaus router is shadowed.",
-    });
-    warnings.push("AGENTS.override.md shadows the aihaus router in AGENTS.md; review the override instructions.");
+  const overrideInfo = await lstat(override).catch((error) => {
+    if (error.code === "ENOENT") return null;
+    throw error;
+  });
+  const maximumOverrideBytes = 1024 * 1024;
+  if (overrideInfo?.isSymbolicLink()) {
+    warnings.push("AGENTS.override.md is a symbolic link and was not read");
+  } else if (overrideInfo?.isFile()) {
+    if (overrideInfo.nlink > 1) {
+      warnings.push("AGENTS.override.md is hard-linked and was not read");
+    } else if (overrideInfo.size > maximumOverrideBytes) {
+      warnings.push("AGENTS.override.md exceeds " + maximumOverrideBytes + " bytes and was not read");
+    } else {
+      const instructions = await readSafeFile(repositoryRoot, override, { maxBytes: maximumOverrideBytes });
+      if (instructions?.bytes.toString("utf8").trim()) {
+        instructionWarnings.push({
+          path: "AGENTS.override.md",
+          reason: "Codex loads this non-empty override instead of AGENTS.md; the installed aihaus router is shadowed.",
+        });
+        warnings.push("AGENTS.override.md shadows the aihaus router in AGENTS.md; review the override instructions.");
+      }
+    }
   }
   if (!source.pinned) {
     warnings.push(

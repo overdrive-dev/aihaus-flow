@@ -3,7 +3,7 @@
 import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { realpathSync } from "node:fs";
-import { access, chmod, mkdir, readdir, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
+import { access, chmod, mkdir, readdir, realpath, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { assertDirectoryWithin, assertPathWithin, assertRegularFileWithin, readSafeFile } from "./path-safety.mjs";
@@ -141,10 +141,6 @@ async function logTask(repo, { title, text, room }) {
   return { ok: true, id, status: "done", file: path.relative(repo, destination) };
 }
 
-function frontmatter(content) {
-  return content.match(/^\uFEFF?---\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/)?.[1] ?? "";
-}
-
 function frontmatterField(front, field) {
   return front.match(new RegExp(`^${field}:[ \\t]*(.+)$`, "m"))?.[1]?.trim() || null;
 }
@@ -160,6 +156,20 @@ function frontmatterString(front, field) {
   }
 }
 
+async function isCreatedCard(repo, front, body, fileId) {
+  const room = frontmatterField(front, "room");
+  const created = frontmatterField(front, "created");
+  if (front.match(/^(?:id|room|created):/gm)?.length !== 3 ||
+      frontmatterField(front, "id") !== fileId || !room ||
+      !created || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/.test(created) ||
+      !/^# Goal[ \t]*\r?$/m.test(body) || !/^## Acceptance[ \t]*\r?$/m.test(body)) {
+    return false;
+  }
+  const date = new Date(created);
+  if (!Number.isFinite(date.getTime()) || date.toISOString().slice(0, 19) !== created.slice(0, 19)) return false;
+  return roomExists(repo, room).catch(() => false);
+}
+
 async function tasks({ repo, board }, { linkedTaskId } = {}) {
   const result = [];
   for (const status of statuses) {
@@ -172,12 +182,17 @@ async function tasks({ repo, board }, { linkedTaskId } = {}) {
     for (const file of files) {
       if (!file.endsWith(".md")) continue;
       const full = path.join(directory, file);
-      const rejectHardLinks = path.basename(file, ".md") !== linkedTaskId;
-      const card = await readSafeFile(repo, full, { rejectHardLinks });
+      const fileId = path.basename(file, ".md");
+      const card = await readSafeFile(repo, full, { rejectHardLinks: fileId !== linkedTaskId });
       if (!card) continue;
       const content = card.bytes.toString("utf8");
-      const front = frontmatter(content);
-      const id = frontmatterField(front, "id") || path.basename(file, ".md");
+      const header = content.match(/^\uFEFF?---\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/);
+      const front = header?.[1] ?? "";
+      if (card.info.nlink > 1n &&
+          !(header && await isCreatedCard(repo, front, content.slice(header[0].length), fileId))) {
+        throw new Error("refusing hard-linked file: " + path.relative(repo, full));
+      }
+      const id = frontmatterField(front, "id") || fileId;
       const room = frontmatterField(front, "room");
       const externalId = frontmatterString(front, "external_id");
       const title = content.match(/^# Goal\s*\r?\n\s*\r?\n([^\r\n]+)/m)?.[1]?.trim() || id;
@@ -188,6 +203,7 @@ async function tasks({ repo, board }, { linkedTaskId } = {}) {
         ...(externalId ? { external_id: externalId } : {}),
         status,
         file: path.relative(repo, full),
+        ...(linkedTaskId === id || linkedTaskId === fileId ? { content, mode: Number(card.info.mode) } : {}),
       });
     }
   }
@@ -206,11 +222,12 @@ async function locateTask(repo, id, { replaceLinkedCard = false } = {}) {
   if (matches.length !== 1) throw new Error(`expected exactly one task for ${id}; found ${matches.length}`);
   const file = path.join(repo, matches[0].file);
   await assertPathWithin({ root: board, candidate: file });
-  return { board, file, task: matches[0], rejectHardLinks: path.basename(file, ".md") !== linkedTaskId };
+  const { content, mode, ...task } = matches[0];
+  return { board, file, task, content, mode };
 }
 
-async function readCard(repo, file, rejectHardLinks = true) {
-  const card = await readSafeFile(repo, file, { rejectHardLinks });
+async function readCard(repo, file) {
+  const card = await readSafeFile(repo, file);
   if (!card) throw new Error("task file is missing: " + path.relative(repo, file));
   return card.bytes.toString("utf8");
 }
@@ -280,7 +297,7 @@ async function validateCompletion(content, repo) {
   if (path.isAbsolute(artifact)) throw new Error("Evidence Artifact must be repository-relative");
   const candidate = path.join(repo, artifact);
   await assertPathWithin({ root: repo, candidate });
-  const evidence = await readSafeFile(repo, candidate, { maxBytes: 1024 * 1024 });
+  const evidence = await readSafeFile(repo, candidate, { maxBytes: 16 * 1024 * 1024 });
   if (!evidence) throw new Error("Evidence Artifact is missing: " + artifact);
   const document = JSON.parse(evidence.bytes.toString("utf8").replace(/^\uFEFF/, ""));
   const validation = validateEvidenceDocument(document);
@@ -292,9 +309,8 @@ async function validateCompletion(content, repo) {
   }
 }
 
-async function replaceFile(file, content) {
+async function replaceFile(file, content, mode) {
   // Rename a sibling temp file over the task so hard links to the old inode stay unchanged.
-  const { mode } = await stat(file);
   const temporary = path.join(path.dirname(file), `.${path.basename(file)}.${randomBytes(6).toString("hex")}.tmp`);
   try {
     await writeFile(temporary, content, { encoding: "utf8", flag: "wx", mode: 0o600 });
@@ -313,10 +329,10 @@ function oneLine(value, field) {
 }
 
 async function addQuestion(repo, id, text) {
-  const { file, task, rejectHardLinks } = await locateTask(repo, id, { replaceLinkedCard: true });
+  const { file, task, content: original, mode } = await locateTask(repo, id, { replaceLinkedCard: true });
   const question = oneLine(text, "--text");
   const questionId = `Q-${randomBytes(3).toString("hex")}`;
-  let content = await readCard(repo, file, rejectHardLinks);
+  let content = original;
   const heading = "## Business-rule gaps";
   const marker = /^## Business-rule gaps[ \t]*\r?$/m;
   if (!marker.test(content)) content = `${content.trimEnd()}\n\n${heading}\n`;
@@ -327,16 +343,15 @@ async function addQuestion(repo, id, text) {
   content = nextHeading < 0
     ? `${content.trimEnd()}${insertion}`
     : `${content.slice(0, nextHeading).trimEnd()}${insertion}\n${content.slice(nextHeading + 1)}`;
-  await replaceFile(file, content);
+  await replaceFile(file, content, mode);
   return { ok: true, id: task.id, question: questionId, file: path.relative(repo, file) };
 }
 
 async function answerQuestion(repo, id, questionId, answerText, draftRuleText) {
-  const { file, task, rejectHardLinks } = await locateTask(repo, id, { replaceLinkedCard: true });
+  const { file, task, content, mode } = await locateTask(repo, id, { replaceLinkedCard: true });
   const question = oneLine(questionId, "--question");
   const answer = oneLine(answerText, "--text");
   const draftRule = oneLine(draftRuleText, "--draft-rule");
-  const content = await readCard(repo, file, rejectHardLinks);
   let start = content.indexOf(`### ${question}\n`);
   if (start < 0) start = content.indexOf(`### ${question}\r\n`);
   if (start < 0) throw new Error(`question not found: ${question}`);
@@ -347,7 +362,7 @@ async function answerQuestion(repo, id, questionId, answerText, draftRuleText) {
   const answered = block
     .replace(/^Answer: pending(?=\r?$)/m, () => `Answer: ${answer}`)
     .replace(/^Draft rule: pending(?=\r?$)/m, () => `Draft rule: ${draftRule}`);
-  await replaceFile(file, `${content.slice(0, start)}${answered}${content.slice(end)}`);
+  await replaceFile(file, `${content.slice(0, start)}${answered}${content.slice(end)}`, mode);
   return { ok: true, id: task.id, question, draft_rule: draftRule, promoted: false, file: path.relative(repo, file) };
 }
 

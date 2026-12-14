@@ -147,6 +147,7 @@ export async function readFileSnapshot(handle, size, label) {
 
 export function readSafeFile(root, candidate, options = {}) {
   return withSafeFile(root, candidate, options, async (handle, info) => ({
+    info,
     bytes: (options.maxBytes ?? Infinity) === Infinity ? await handle.readFile()
       : await readFileSnapshot(handle, Number(info.size), path.relative(root, candidate)),
   }));

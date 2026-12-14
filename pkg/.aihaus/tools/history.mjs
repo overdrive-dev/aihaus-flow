@@ -176,6 +176,8 @@ async function appendRecord(repo, file, record) {
   const lockFile = file + ".lock";
   const lock = await acquireLock(repo, directory, lockFile);
   let lockInfo;
+  let committed = false;
+  let warning;
   try {
     try {
       lockInfo = await lock.stat({ bigint: true });
@@ -211,6 +213,7 @@ async function appendRecord(repo, file, record) {
           written += bytesWritten;
         }
         await handle.sync();
+        committed = true;
       } catch (error) {
         if (written) {
           await handle.truncate(size);
@@ -221,13 +224,19 @@ async function appendRecord(repo, file, record) {
     });
   } finally {
     if (lockInfo) {
-      await retryWindowsAccess(async () => {
-        const current = await assertRegularFileWithin({ root: repo, candidate: lockFile });
-        if (!sameFile(lockInfo, current)) throw new Error("delivery history lock changed before release");
-        await unlink(lockFile);
-      });
+      try {
+        await retryWindowsAccess(async () => {
+          const current = await assertRegularFileWithin({ root: repo, candidate: lockFile });
+          if (!sameFile(lockInfo, current)) throw new Error("delivery history lock changed before release");
+          await unlink(lockFile);
+        });
+      } catch (error) {
+        // Before commit, let the original append error propagate.
+        if (committed) warning = "Delivery receipt was recorded, but lock cleanup failed: " + error.message;
+      }
     }
   }
+  return warning;
 }
 
 async function newRecord(repo, options) {
@@ -268,7 +277,8 @@ async function main() {
     let result;
     if (command === "append") {
       result = await newRecord(repo, options);
-      await appendRecord(repo, file, result);
+      const warning = await appendRecord(repo, file, result);
+      if (warning) result = { ...result, ok: true, warning };
     } else if (command === "list") {
       const taskId = options["task-id"];
       if (taskId !== undefined && (!oneLine(taskId) || taskId.length > textFields.task_id)) {

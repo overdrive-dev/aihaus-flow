@@ -472,10 +472,13 @@ async function memoryTargets(repository, sources, warnings) {
       if (error.code === "ENOENT") return null;
       throw error;
     });
-    if (info?.nlink > 1) {
-      warnings.push("canonical memory target is hard-linked and was not read: " + relative);
-    } else if (info?.size > maximumHashedBytes && !info.isSymbolicLink()) {
-      warnings.push("canonical memory target exceeds " + maximumHashedBytes + " bytes and was not read: " + relative);
+    if (info?.isFile() && !info.isSymbolicLink() && (info.nlink > 1 || info.size > maximumHashedBytes)) {
+      status = "existing";
+      if (info.nlink > 1) {
+        warnings.push("canonical memory target is hard-linked and was not read: " + relative);
+      } else {
+        warnings.push("canonical memory target exceeds " + maximumHashedBytes + " bytes and was not read: " + relative);
+      }
     } else if (info) {
       const content = await readSafeFile(repository, file, { maxBytes: maximumHashedBytes });
       if (!content) throw new Error("canonical memory target changed during refresh: " + relative);
@@ -693,7 +696,7 @@ async function staleClaimsFor(repository, packet) {
   const pages = [];
   const allTokens = [];
   for (const target of packet.memoryTargets) {
-    if (target.status !== "existing") continue;
+    if (target.status !== "existing" || !target.sha256) continue;
     const file = path.join(repository, ...target.path.split("/"));
     const content = await readSafeFile(repository, file, { maxBytes: maximumHashedBytes });
     if (!content) continue;

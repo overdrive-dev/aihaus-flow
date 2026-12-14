@@ -4,7 +4,7 @@ import { lstat, link, mkdir, mkdtemp, readdir, readFile, rename, rm, rmdir, syml
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { assertPathWithin } from "../../pkg/.aihaus/tools/path-safety.mjs";
 
@@ -152,6 +152,16 @@ test("A1 legacy authority falls back to decisions then procedures, and explicit 
   assert.equal(await readFile(readme, "utf8"), "Project-owned kanban notes\r\n");
 }));
 
+test("A1 Windows-1252 project decisions keep the active tracker in setup, refresh and task", () => withRepo(async (repo) => {
+  const content = Buffer.from("# Decisões\r\n\r\n## Coordenação\r\nStatus: accepted\r\nTask authority: external\r\n", "latin1");
+  await put(repo, decisions, content);
+  const expected = { mode: "external", provider: null, source: decisions };
+  assert.deepEqual(json(setup(repo)).taskTracker, expected);
+  assert.deepEqual(json(refresh(repo)).taskTracker, expected);
+  assert.deepEqual(json(tool(repo, "task", ["list"])).tracker, expected);
+  assert.deepEqual(await readFile(path.join(repo, decisions)), content);
+}));
+
 test("A1 invalid config fails setup preflight, task and refresh without a fallback or write", () => withRepo(async (repo) => {
   const agents = await put(repo, "AGENTS.md", "Project instructions\n");
   const cases = [
@@ -247,7 +257,12 @@ test("A1 large legacy decisions keep tracker authority with bounded refresh read
     assert.deepEqual(json(setup(repo)).taskTracker, expected);
     const result = json(refresh(repo));
     assert.deepEqual(result.taskTracker, expected);
-    assert.equal(result.memory.targets.find((target) => target.path === decisions).sha256, null);
+    const target = result.memory.targets.find((target) => target.path === decisions);
+    assert.equal(target.status, "existing");
+    assert.equal(target.sha256, null);
+    assert.equal(target.hasContent, false);
+    assert.equal(target.hasProvenance, false);
+    assert.ok(result.preserved.includes(decisions));
     assert.ok(result.warnings.some((warning) => warning.includes("1048576 bytes") && warning.endsWith(decisions)));
     const listed = json(tool(repo, "task", ["list"]));
     if (external) {
@@ -272,6 +287,22 @@ test("A1 setup refuses hard-linked entries inside a managed directory", () => wi
   assert.deepEqual(await readFile(external), await readFile(roleFile));
 }));
 
+test("A1 setup preserves a linked AGENTS.override.md without reading it", () => withRepo(async (repo, sandbox) => {
+  const content = "# Project override fixture\n";
+  const original = await put(sandbox, "instructions.md", content);
+  const override = path.join(repo, "AGENTS.override.md");
+  await link(original, override);
+  for (const args of [["--check"], []]) {
+    const report = setup(repo, args);
+    assert.ok(json(report).warnings.includes("AGENTS.override.md is hard-linked and was not read"));
+    assert.ok(!json(report).instructionWarnings.some(({ path }) => path === "AGENTS.override.md"));
+    assert.ok(!report.stdout.includes(content.trim()));
+  }
+  assert.equal(await readFile(original, "utf8"), content);
+  assert.equal(await readFile(override, "utf8"), content);
+  assert.equal((await lstat(override)).nlink, 2);
+}));
+
 test("A1 refresh excludes hard-linked source and canonical memory content", () => withRepo(async (repo, sandbox) => {
   setup(repo);
   const source = await put(sandbox, "outside.md", "# Fixture content\n");
@@ -284,8 +315,11 @@ test("A1 refresh excludes hard-linked source and canonical memory content", () =
   assert.ok(result.skipped.some(({ path: relative, reason }) => relative === "README.md" && reason === "hard-linked-file"));
   assert.ok(result.warnings.some((warning) => warning.includes("hard-linked") && warning.endsWith("/knowledge.md")));
   const target = result.memory.targets.find(({ path: relative }) => relative.endsWith("/knowledge.md"));
+  assert.equal(target.status, "existing");
   assert.equal(target.sha256, null);
   assert.equal(target.hasContent, false);
+  assert.equal(target.hasProvenance, false);
+  assert.ok(result.preserved.includes(target.path));
 
   const topic = await put(repo, ".aihaus/memory/project/fixture-topic.md", "# Topic\n\n- Discuss `removed-source.mjs`.\n");
   assert.ok(json(refresh(repo)).status.staleClaims.some((claim) => claim.page.endsWith("/fixture-topic.md")));
@@ -379,7 +413,36 @@ test("A1 task list and move reject linked cards while question and answer replac
   assert.match(await readFile(card, "utf8"), /Draft rule: Fixture rule\./);
 }));
 
-test("A1 task completion refuses linked or oversized evidence before moving a card", () => withRepo(async (repo, sandbox) => {
+test("A1 question and answer refuse linked files without the required card structure", () => withRepo(async (repo, sandbox) => {
+  setup(repo);
+  const id = "T-fake";
+  const card = path.join(repo, board, "backlog", id + ".md");
+  const genuineShape = "---\nid: T-fake\nroom: feature\ncreated: 2026-12-14T12:00:00.000Z\n---\n\n# Goal\n\nFixture\n\n## Acceptance\n\n- [ ] Verify fixture\n";
+  const commands = [
+    ["question", id, "--text", "Fixture question?"],
+    ["answer", id, "--question", "Q-fixture", "--text", "Yes", "--draft-rule", "Fixture rule"],
+  ];
+  const cases = [
+    "Arbitrary external fixture\n",
+    genuineShape.replace("id: T-fake", "id: T-other"),
+    genuineShape.replace("room: feature", "room: unknown"),
+    genuineShape.replace("2026-12-14", "2026-02-30"),
+    genuineShape.replace("## Acceptance", "## Other"),
+  ];
+  for (const [index, content] of cases.entries()) {
+    const sibling = await put(sandbox, "outside-" + index + ".md", content);
+    await link(sibling, card);
+    for (const args of commands) {
+      assert.match(tool(repo, "task", args, 2).stderr, /refusing hard-linked file:.*T-fake\.md/);
+      assert.equal(await readFile(card, "utf8"), content);
+      assert.equal(await readFile(sibling, "utf8"), content);
+      assert.equal((await lstat(card)).nlink, 2);
+    }
+    await unlink(card);
+  }
+}));
+
+test("A1 task completion accepts legacy-sized PASS evidence and refuses linked or oversized artifacts", () => withRepo(async (repo, sandbox) => {
   setup(repo);
   const created = json(tool(repo, "task", ["create", "--title", "Fixture task", "--room", "feature"]));
   const card = path.join(repo, created.file);
@@ -409,9 +472,13 @@ test("A1 task completion refuses linked or oversized evidence before moving a ca
   await writeFile(card, content.replace("Artifact: evidence.json", "Artifact: redirected/evidence.json"));
   assert.match(tool(repo, "task", complete, 2).stderr, /symbolic link:.*redirected/);
   await writeFile(card, content);
-  await put(repo, "evidence.json", document + " ".repeat(1024 * 1024));
-  assert.match(tool(repo, "task", complete, 2).stderr, /file exceeds 1048576 bytes:.*evidence\.json/);
-  await put(repo, "evidence.json", "\uFEFF" + document);
+  const maxBytes = 16 * 1024 * 1024;
+  await put(repo, "evidence.json", document + " ".repeat(maxBytes + 1 - Buffer.byteLength(document)));
+  assert.match(tool(repo, "task", complete, 2).stderr, /file exceeds 16777216 bytes:.*evidence\.json/);
+  const legacyBytes = 1024 * 1024 + 1;
+  const bomDocument = "\uFEFF" + document;
+  await put(repo, "evidence.json", bomDocument + " ".repeat(legacyBytes - Buffer.byteLength(bomDocument)));
+  assert.equal((await lstat(evidence)).size, legacyBytes);
   const result = json(tool(repo, "task", complete));
   assert.match(result.file, /[\\/]done[\\/]/);
 }));
@@ -536,6 +603,44 @@ test("A1/A2 refuse links and escaped input while preserving other files", () => 
   assert.deepEqual(await readdir(path.dirname(outside)), ["config.json"]);
 }));
 
+test("A2 append reports lock cleanup failure without hiding a committed receipt or the original failure", () => withRepo(async (repo) => {
+  setup(repo);
+  const script = pathToFileURL(path.join(repo, ".aihaus", "tools", "history.mjs")).href;
+  const injectCleanupError = `
+    import fs from "node:fs";
+    import { syncBuiltinESMExports } from "node:module";
+    const unlink = fs.promises.unlink;
+    fs.promises.unlink = async (file) => {
+      if (file.endsWith("deliveries.jsonl.lock")) {
+        throw Object.assign(new Error("fixture lock cleanup failed"), { code: "EIO" });
+      }
+      return unlink(file);
+    };
+    syncBuiltinESMExports();
+    process.argv.splice(1, 0, "history.mjs");
+    await import(${JSON.stringify(script)});
+  `;
+  const append = (id, status = 0) => run(process.execPath, [
+    "--input-type=module", "--eval", injectCleanupError, "--", ...appendArgs(id),
+  ], repo, status);
+  const success = json(append("TASK-LOCK"));
+  assert.equal(success.ok, true);
+  assert.equal(success.task_id, "TASK-LOCK");
+  assert.match(success.warning, /receipt was recorded.*fixture lock cleanup failed/);
+  const receipts = json(tool(repo, "history", ["list", "--task-id", "TASK-LOCK", "--json"]));
+  assert.equal(receipts.length, 1);
+  assert.equal(receipts[0].recorded_at, success.recorded_at);
+  assert.ok(!Object.hasOwn(receipts[0], "warning"));
+  const lock = path.join(repo, historyFile + ".lock");
+  await unlink(lock);
+
+  const broken = await put(repo, historyFile, "{ broken\n");
+  const failure = append("TASK-INVALID", 2);
+  assert.equal(JSON.parse(failure.stderr).error, "line 1: invalid JSON");
+  assert.equal(await readFile(broken, "utf8"), "{ broken\n");
+  await unlink(lock);
+}));
+
 test("A2 append validates the existing UTF-8 log and leaves prior bytes intact on failure", () => withRepo(async (repo) => {
   setup(repo);
   const record = json(tool(repo, "history", appendArgs("TASK-1")));
@@ -636,7 +741,16 @@ test("A2 completion requires a receipt and rollback prepares task authority befo
     assert.match(text, /\.aihaus\/history\/deliveries\.jsonl/, relative);
     assert.match(text, /node \.aihaus\/tools\/history\.mjs append/, relative);
   }
+  const recovery = (await packageText(".aihaus/contracts/evidence.md")).replace(/\s+/g, " ");
+  assert.match(recovery, /Before retrying.*?node \.aihaus\/tools\/history\.mjs list --task-id <id> --json/);
   const notes = (await readFile(path.join(root, "docs/v1.19.0-compatibility.md"), "utf8")).replace(/\r\n/g, "\n");
+  const limits = section(notes, "Safe read limits");
+  assert.match(limits, /config\.json.*256 KiB/);
+  assert.match(limits, /Memory pages.*1 MiB/);
+  for (const entry of ["deliveries.jsonl", "discovery.json", "Completion evidence artifact"]) {
+    const row = limits.split("\n").find((line) => line.includes(entry));
+    assert.match(row ?? "", /16 MiB/);
+  }
   const rollback = section(notes, "Roll back");
   assert.match(rollback, /1\.[\s\S]*Task authority: external[\s\S]*before\s+running the v1\.18\.0 installer[\s\S]*2\. Run the previous pinned installer/);
   assert.match(rollback, /v1\.18\.0 still\s+seeds \x60memory\/kanban\/README\.md\x60/);
