@@ -160,7 +160,7 @@ function frontmatterString(front, field) {
   }
 }
 
-async function tasks({ repo, board }, { includeCardFor } = {}) {
+async function tasks({ repo, board }, { targetId, includeCard = false } = {}) {
   const result = [];
   for (const status of statuses) {
     const { directory, exists: present } = await statusDirectory(repo, board, status);
@@ -173,7 +173,10 @@ async function tasks({ repo, board }, { includeCardFor } = {}) {
       if (!file.endsWith(".md")) continue;
       const full = path.join(directory, file);
       const fileId = path.basename(file, ".md");
-      const card = await readSafeFile(repo, full);
+      const card = await readSafeFile(repo, full).catch((error) => {
+        if (error.code === "AIHAUS_HARD_LINK" && targetId !== undefined && fileId !== targetId) return null;
+        throw error;
+      });
       if (!card) continue;
       const content = card.bytes.toString("utf8");
       const header = content.match(/^\uFEFF?---\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/);
@@ -189,7 +192,7 @@ async function tasks({ repo, board }, { includeCardFor } = {}) {
         ...(externalId ? { external_id: externalId } : {}),
         status,
         file: path.relative(repo, full),
-        ...(includeCardFor === id || includeCardFor === fileId ? { content, info: card.info } : {}),
+        ...(includeCard && (targetId === id || targetId === fileId) ? { content, info: card.info } : {}),
       });
     }
   }
@@ -200,7 +203,7 @@ async function locateTask(repo, id, { includeCard = false } = {}) {
   if (!id) throw new Error("task ID is required");
   const taskLocation = await taskBoard(repo);
   const { board } = taskLocation;
-  const matches = (await tasks(taskLocation, { includeCardFor: includeCard ? id : undefined }))
+  const matches = (await tasks(taskLocation, { targetId: id, includeCard }))
     .filter((task) => task.id === id || path.basename(task.file, ".md") === id);
   if (matches.length !== 1) throw new Error(`expected exactly one task for ${id}; found ${matches.length}`);
   const file = path.join(repo, matches[0].file);

@@ -652,13 +652,15 @@ async function topicMemoryFiles(repository, canonicalPaths, warnings) {
         throw error;
       });
       if (!entry || entry.isSymbolicLink()) continue;
+      const relative = normalize(path.relative(repository, file));
       await assertPathWithin({ root: projectRoot, candidate: file });
       if (entry.isDirectory()) {
+        if (isSensitive(relative + "/probe.md")) continue;
         await visit(file);
         continue;
       }
       if (!entry.isFile() || !name.toLowerCase().endsWith(".md")) continue;
-      const relative = normalize(path.relative(repository, file));
+      if (isSensitive(relative)) continue;
       if (canonicalPaths.some((canonical) => samePath(canonical, relative))) continue;
 
       const reason = entry.nlink > 1 ? "is hard-linked"

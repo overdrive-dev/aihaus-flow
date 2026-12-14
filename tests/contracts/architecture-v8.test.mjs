@@ -394,6 +394,50 @@ test("A1 refresh preserves large and linked topic pages in all modes", () => wit
   }
 }));
 
+test("A1 refresh never enters sensitive topic directories or reads sensitive pages", () => withRepo(async (repo) => {
+  setup(repo);
+  const memory = ".aihaus/memory/project/";
+  const sensitiveDirectory = memory + "secrets";
+  const privatePages = [sensitiveDirectory + "/secret-note.md", memory + "credentials.md"];
+  const publicPage = memory + "operations.md";
+  const content = "# Test fixture\n\n- Discuss `removed-source.mjs`.\n";
+  const privateFiles = await Promise.all(privatePages.map((page) => put(repo, page, content)));
+  await put(repo, publicPage, content);
+
+  const rejectAccess = [
+    'import fs from "node:fs";',
+    'import path from "node:path";',
+    'import { syncBuiltinESMExports } from "node:module";',
+    'function guard(method, denied) {',
+    '  const original = fs.promises[method];',
+    '  fs.promises[method] = (file, ...args) => {',
+    '    if (typeof file === "string" && denied.has(path.resolve(file))) {',
+    '      throw new Error("unexpected access to sensitive topic fixture: " + method);',
+    '    }',
+    '    return original(file, ...args);',
+    '  };',
+    '}',
+    'guard("readdir", new Set(' + JSON.stringify([path.join(repo, sensitiveDirectory)]) + '));',
+    'const privateFiles = new Set(' + JSON.stringify(privateFiles) + ');',
+    'guard("open", privateFiles);',
+    'guard("readFile", privateFiles);',
+    'syncBuiltinESMExports();',
+  ].join("\n");
+  const hook = "data:text/javascript," + encodeURIComponent(rejectAccess);
+  const script = path.join(repo, ".aihaus/tools/refresh.mjs");
+  for (const args of [["--status"], ["--dry-run"], []]) {
+    const result = json(run(process.execPath, ["--import", hook, script, "--repo", repo, "--json", ...args], repo));
+    assert.ok(result.preserved.includes(publicPage));
+    for (const page of privatePages) {
+      assert.ok(!result.preserved.includes(page));
+      assert.ok(!result.status?.staleClaims.some((claim) => claim.page === page));
+    }
+    if (args.includes("--status")) {
+      assert.ok(result.status.staleClaims.some((claim) => claim.page === publicPage));
+    }
+  }
+}));
+
 test("A1 refresh never reads a linked or oversized discovery packet", () => withRepo(async (repo, sandbox) => {
   setup(repo);
   refresh(repo, []);
@@ -457,9 +501,15 @@ test("A1 task room is a simple identifier and has a regular context file", () =>
   assert.deepEqual(json(tool(repo, "task", ["list"])), { ok: true, tasks: [] });
 }));
 
-test("A1 task commands refuse a linked card before reading its contents", () => withRepo(async (repo, sandbox) => {
+test("A1 task commands isolate a linked card without reading its contents", () => withRepo(async (repo, sandbox) => {
   setup(repo);
   const script = path.join(repo, ".aihaus/tools/task.mjs");
+  const ordinary = json(tool(repo, "task", ["create", "--title", "Ordinary card", "--room", "feature"]));
+  const ordinaryPath = path.join(repo, ordinary.file);
+  const ready = (await readFile(ordinaryPath, "utf8"))
+    .replace("- [ ] Define executable acceptance evidence.", "- [ ] Test fixture")
+    .replace("## Owned files\n", "## Owned files\n\n- fixture.md\n");
+  await writeFile(ordinaryPath, ready);
   const id = "T-external";
   const card = path.join(repo, board, "backlog", id + ".md");
   const text = "---\nid: " + id + "\nroom: feature\ncreated: 2026-12-14T12:00:00.000Z\n---\n\n# Goal\n\nExternal fixture\n\n## Acceptance\n\n- [ ] Verify fixture\n\n## Business-rule gaps\n\n### Q-fixture\n\nQuestion: Ready?\n\nAnswer: pending\n\nDraft rule: pending\n";
@@ -489,19 +539,32 @@ test("A1 task commands refuse a linked card before reading its contents", () => 
     'syncBuiltinESMExports();',
   ].join("\n");
   const hook = "data:text/javascript," + encodeURIComponent(withoutCardReads);
+  const runGuarded = (args, status = 0) => run(process.execPath, ["--import", hook, script, ...args], repo, status);
   for (const args of [
     ["question", id, "--text", "Fixture question?"],
     ["answer", id, "--question", "Q-fixture", "--text", "Yes", "--draft-rule", "Fixture rule"],
     ["list"],
     ["move", id, "todo"],
   ]) {
-    const refused = run(process.execPath, ["--import", hook, script, ...args], repo, 2);
+    const refused = runGuarded(args, 2);
     assert.match(JSON.parse(refused.stderr).error, /^refusing hard-linked file:/);
     assert.deepEqual(await readFile(card), before);
     assert.deepEqual(await readFile(otherProject), before);
     assert.equal((await lstat(card)).nlink, 2);
     assert.deepEqual(await readdir(path.dirname(card)), entries);
   }
+
+  const asked = json(runGuarded(["question", ordinary.id, "--text", "Continue?"]));
+  runGuarded(["answer", ordinary.id, "--question", asked.question, "--text", "Yes", "--draft-rule", "Keep working"]);
+  const moved = json(runGuarded(["move", ordinary.id, "todo"]));
+  assert.equal(moved.status, "todo");
+  const movedCard = path.join(repo, moved.file);
+  assert.equal((await lstat(movedCard)).nlink, 1);
+  assert.match(await readFile(movedCard, "utf8"), /Draft rule: Keep working/);
+  await missing(repo, ordinary.file);
+  assert.deepEqual(await readFile(card), before);
+  assert.deepEqual(await readFile(otherProject), before);
+  assert.equal((await lstat(card)).nlink, 2);
   assert.deepEqual(await readdir(path.join(repo, ".aihaus/state")), []);
 }));
 
