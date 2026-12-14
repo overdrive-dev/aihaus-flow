@@ -1,12 +1,12 @@
 #!/usr/bin/env node
 
 import { spawnSync } from "node:child_process";
-import { randomUUID } from "node:crypto";
-import { mkdir, open, realpath, rename, rm } from "node:fs/promises";
+import { constants } from "node:fs";
+import { mkdir, open, realpath, unlink } from "node:fs/promises";
 import path from "node:path";
 import { setTimeout } from "node:timers/promises";
 import { parseArgs } from "node:util";
-import { assertRegularFileWithin, readSafeFile } from "./path-safety.mjs";
+import { assertDirectoryWithin, assertRegularFileWithin, readFileSnapshot, readSafeFile, sameFile, withSafeFile } from "./path-safety.mjs";
 import { isTrackerProvider, resolveTaskTracker } from "./tracker-config.mjs";
 
 const schema = "aihaus.delivery-history.v1";
@@ -155,10 +155,12 @@ async function retryWindowsAccess(operation) {
   }
 }
 
-async function acquireLock(file) {
+async function acquireLock(repo, directory, file) {
+  const flags = constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | (constants.O_NOFOLLOW ?? 0);
   for (let attempt = 0; ; attempt++) {
+    await assertDirectoryWithin({ root: repo, candidate: directory });
     try {
-      return await open(file, "wx", 0o600);
+      return await open(file, flags, 0o600);
     } catch (error) {
       if (error.code !== "EEXIST" && !isTransientWindowsError(error)) throw error;
       if (attempt === 80) throw new Error("delivery history is locked; retry after the current append");
@@ -168,53 +170,63 @@ async function acquireLock(file) {
 }
 
 async function appendRecord(repo, file, record) {
-  await assertRegularFileWithin({ root: repo, candidate: file });
-  await mkdir(path.dirname(file), { recursive: true });
-  await assertRegularFileWithin({ root: repo, candidate: file });
-
+  const directory = path.dirname(file);
+  await assertDirectoryWithin({ root: repo, candidate: directory });
+  await mkdir(directory, { recursive: true });
   const lockFile = file + ".lock";
-  const lock = await acquireLock(lockFile);
-  const temporary = file + "." + randomUUID() + ".tmp";
+  const lock = await acquireLock(repo, directory, lockFile);
+  let lockInfo;
   try {
-    // The lock entry reserves this path until unlink. No handle stays open for rename.
-    await lock.close();
-    const existing = await readSafeFile(repo, file, { maxBytes: MAX_HISTORY_BYTES });
-    const previous = existing?.bytes ?? Buffer.alloc(0);
-    const { errors } = scanHistory(previous);
-    if (errors.length) throw new Error(errors.join("; "));
-
-    const line = JSON.stringify(record);
-    if (Buffer.byteLength(line) > MAX_LINE_BYTES) throw new Error("new line exceeds " + MAX_LINE_BYTES + " bytes");
-    const separator = previous.length && previous.at(-1) !== 0x0a ? "\n" : "";
-    const addition = Buffer.from(separator + line + "\n");
-    if (previous.length + addition.length > MAX_HISTORY_BYTES) {
-      throw new Error("delivery history would exceed " + MAX_HISTORY_BYTES + " bytes");
-    }
-
-    const output = await open(temporary, "wx", 0o600);
     try {
-      try {
-        await output.writeFile(Buffer.concat([previous, addition]));
-        if (existing) await output.chmod(existing.info.mode & 0o777);
-        await output.sync();
-      } finally {
-        await output.close();
-      }
-      await retryWindowsAccess(async () => {
-        const current = await assertRegularFileWithin({ root: repo, candidate: file });
-        const opened = existing?.info ?? null;
-        if (Boolean(current) !== Boolean(opened) ||
-            (current && ["dev", "ino", "size", "mtimeMs"].some((field) => current[field] !== opened[field]))) {
-          throw new Error("delivery history changed during append");
-        }
-        await rename(temporary, file);
-      });
-    } catch (error) {
-      await retryWindowsAccess(() => rm(temporary, { force: true }));
-      throw error;
+      lockInfo = await lock.stat({ bigint: true });
+      const current = await assertRegularFileWithin({ root: repo, candidate: lockFile });
+      if (!sameFile(lockInfo, current)) throw new Error("delivery history lock changed while opening");
+    } finally {
+      await lock.close();
     }
+    await withSafeFile(repo, file, { maxBytes: MAX_HISTORY_BYTES, create: true }, async (handle, info) => {
+      const size = Number(info.size);
+      const previous = await readFileSnapshot(handle, size, historyPath);
+      const { errors } = scanHistory(previous);
+      if (errors.length) throw new Error(errors.join("; "));
+
+      const line = JSON.stringify(record);
+      if (Buffer.byteLength(line) > MAX_LINE_BYTES) throw new Error("new line exceeds " + MAX_LINE_BYTES + " bytes");
+      const separator = size && previous.at(-1) !== 0x0a ? "\n" : "";
+      const addition = Buffer.from(separator + line + "\n");
+      if (size + addition.length > MAX_HISTORY_BYTES) {
+        throw new Error("delivery history would exceed " + MAX_HISTORY_BYTES + " bytes");
+      }
+
+      const current = await handle.stat({ bigint: true });
+      if (current.nlink !== 1n) throw new Error("refusing hard-linked file: " + historyPath);
+      if (current.size !== info.size || current.mtimeNs !== info.mtimeNs) {
+        throw new Error("delivery history changed during append");
+      }
+      let written = 0;
+      try {
+        while (written < addition.length) {
+          const { bytesWritten } = await handle.write(addition, written, addition.length - written, size + written);
+          if (bytesWritten === 0) throw new Error("could not write delivery history");
+          written += bytesWritten;
+        }
+        await handle.sync();
+      } catch (error) {
+        if (written) {
+          await handle.truncate(size);
+          await handle.sync();
+        }
+        throw error;
+      }
+    });
   } finally {
-    await retryWindowsAccess(() => rm(lockFile, { force: true }));
+    if (lockInfo) {
+      await retryWindowsAccess(async () => {
+        const current = await assertRegularFileWithin({ root: repo, candidate: lockFile });
+        if (!sameFile(lockInfo, current)) throw new Error("delivery history lock changed before release");
+        await unlink(lockFile);
+      });
+    }
   }
 }
 

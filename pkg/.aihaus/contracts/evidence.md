@@ -84,7 +84,8 @@ Append uses the repository tracker by default. Pass `--tracker-mode` and
 `validate --file <repo-relative-path>` checks an alternate JSONL file.
 If an append is interrupted and leaves `deliveries.jsonl.lock`, verify that
 no writer is running and that the ledger validates before removing the stale
-lock and retrying. The history summarizes work. Acceptance, reviewer receipts
+lock and retrying. If a process terminated during a write, recover any
+incomplete final record while preserving earlier records. The history summarizes work. Acceptance, reviewer receipts
 and proof still follow the evidence contract above. Keep credential values out of the record.
 
 ## Completing a file task

@@ -209,14 +209,13 @@ test("A1 duplicate config keys fail before setup, task listing, or refresh", () 
   assert.deepEqual(json(setup(repo)).taskTracker, { ...native, source: configFile });
 }));
 
-test("A1 config and legacy decision reads enforce byte limits and reject hard links", () => withRepo(async (repo, sandbox) => {
+test("A1 config enforces its byte limit and config and legacy decisions reject hard links", () => withRepo(async (repo, sandbox) => {
   setup(repo);
   const config = await put(repo, configFile, Buffer.alloc(256 * 1024 + 1, 0x20));
   assert.match(setup(repo, ["--check"], 2).stderr, /file exceeds 262144 bytes:.*config\.json/);
   assert.match(tool(repo, "task", ["list"], 2).stderr, /file exceeds 262144 bytes/);
   await rm(config);
-  const decisionPath = await put(repo, decisions, Buffer.alloc(1024 * 1024 + 1, 0x20));
-  assert.match(refresh(repo, ["--status"], 2).stderr, /file exceeds 1048576 bytes:.*decisions\.md/);
+  const decisionPath = path.join(repo, decisions);
   await rm(decisionPath);
   const file = await put(sandbox, "decision.md", "# Decisions\nNo tracker declaration.\n");
   await link(file, decisionPath);
@@ -226,6 +225,38 @@ test("A1 config and legacy decision reads enforce byte limits and reject hard li
   await rm(procedurePath);
   await link(file, procedurePath);
   assert.match(tool(repo, "task", ["list"], 2).stderr, /hard-linked file:.*procedures\.md/);
+}));
+
+test("A1 large legacy decisions keep tracker authority with bounded refresh reads", () => withRepo(async (repo) => {
+  const bytes = 1024 * 1024 + 1;
+  const prefix = "# Decisions\r\n\r\n" + "x".repeat(bytes - 600) + "\r\n"
+    + "<!--\r\nTask authority: external\r\n-->\r\n"
+    + "```markdown\r\nTask authority: external\r\n```\r\n"
+    + "~~~~\r\nTask authority: external\r\n~~~\r\n"
+    + "## Inactive\r\nStatus: proposed\r\n### Child\r\nTask authority: external\r\n"
+    + "## Other\r\n### Status\r\n\r\n- Draft\r\n### Child\r\nTask authority: external\r\n"
+    + "## Decisions\r\n### Superseded\r\nTask authority: external\r\nStatus: superseded\r\n"
+    + "### Rejected\r\nStatus: rejected\r\nTask authority: external\r\n";
+  for (const external of [false, true]) {
+    const tail = "\r\n### Accepted\r\n" + (external ? "- **Task authority**: external\r\n" : "Status: accepted\r\n");
+    const padding = " ".repeat(bytes - Buffer.byteLength(prefix + tail));
+    const exact = prefix + padding + tail;
+    assert.equal(Buffer.byteLength(exact), bytes);
+    await put(repo, decisions, exact);
+    const expected = external ? { mode: "external", provider: null, source: decisions } : native;
+    assert.deepEqual(json(setup(repo)).taskTracker, expected);
+    const result = json(refresh(repo));
+    assert.deepEqual(result.taskTracker, expected);
+    assert.equal(result.memory.targets.find((target) => target.path === decisions).sha256, null);
+    assert.ok(result.warnings.some((warning) => warning.includes("1048576 bytes") && warning.endsWith(decisions)));
+    const listed = json(tool(repo, "task", ["list"]));
+    if (external) {
+      assert.deepEqual(listed.tracker, expected);
+      assert.equal(listed.legacyReadOnly, true);
+    } else {
+      assert.deepEqual(listed, { ok: true, tasks: [] });
+    }
+  }
 }));
 
 test("A1 setup refuses hard-linked entries inside a managed directory", () => withRepo(async (repo, sandbox) => {
@@ -255,6 +286,37 @@ test("A1 refresh excludes hard-linked source and canonical memory content", () =
   const target = result.memory.targets.find(({ path: relative }) => relative.endsWith("/knowledge.md"));
   assert.equal(target.sha256, null);
   assert.equal(target.hasContent, false);
+
+  const topic = await put(repo, ".aihaus/memory/project/fixture-topic.md", "# Topic\n\n- Discuss `removed-source.mjs`.\n");
+  assert.ok(json(refresh(repo)).status.staleClaims.some((claim) => claim.page.endsWith("/fixture-topic.md")));
+  const sibling = path.join(sandbox, "topic.md");
+  await link(topic, sibling);
+  assert.ok(!json(refresh(repo)).status.staleClaims.some((claim) => claim.page.endsWith("/fixture-topic.md")));
+  await unlink(topic);
+  await put(repo, ".aihaus/memory/project/fixture-topic.md", (await readFile(sibling, "utf8")) + " ".repeat(1024 * 1024));
+  assert.ok(!json(refresh(repo)).status.staleClaims.some((claim) => claim.page.endsWith("/fixture-topic.md")));
+}));
+
+test("A1 refresh never reads a linked or oversized discovery packet", () => withRepo(async (repo, sandbox) => {
+  setup(repo);
+  refresh(repo, []);
+  const packet = path.join(repo, ".aihaus/state/bootstrap/discovery.json");
+  const sibling = path.join(sandbox, "discovery.json");
+  await link(packet, sibling);
+  const original = await readFile(sibling);
+  for (const args of [["--status"], ["--dry-run"]]) {
+    assert.match(refresh(repo, args, 2).stderr, /hard-linked file:.*discovery\.json/);
+  }
+  assert.deepEqual(await readFile(packet), original);
+  assert.deepEqual(await readFile(sibling), original);
+  const applied = json(refresh(repo, []));
+  assert.equal(applied.packet.action, "updated");
+  assert.ok(applied.warnings.some((warning) => warning.includes("hard-linked") && warning.includes("without reading")));
+  assert.deepEqual(await readFile(sibling), original);
+  assert.equal((await lstat(packet)).nlink, 1);
+  await truncate(packet, 16 * 1024 * 1024 + 1);
+  assert.match(refresh(repo, ["--status"], 2).stderr, /file exceeds 16777216 bytes:.*discovery\.json/);
+  assert.equal((await lstat(packet)).size, 16 * 1024 * 1024 + 1);
 }));
 
 test("A1 kanban rejects redirected board and status directories, including internal links", () => withRepo(async (repo) => {
@@ -317,6 +379,43 @@ test("A1 task list and move reject linked cards while question and answer replac
   assert.match(await readFile(card, "utf8"), /Draft rule: Fixture rule\./);
 }));
 
+test("A1 task completion refuses linked or oversized evidence before moving a card", () => withRepo(async (repo, sandbox) => {
+  setup(repo);
+  const created = json(tool(repo, "task", ["create", "--title", "Fixture task", "--room", "feature"]));
+  const card = path.join(repo, created.file);
+  const content = (await readFile(card, "utf8"))
+    .replace("- [ ] Define executable acceptance evidence.", "- [x] Fixture check")
+    .replace("## Owned files\n", "## Owned files\n\n- evidence.json\n")
+    .replace("## Log\n", "## Log\n\nDone.\n")
+    .replace("## Evidence\n", "## Evidence\n\nArtifact: evidence.json\n");
+  await writeFile(card, content);
+  const document = JSON.stringify({
+    schema: "aihaus.evidence.v1", verdict: "PASS", acceptance: [{
+      criterion: "Fixture check", status: "satisfied", executable: true,
+      evidence: [{ rung: "ran", source: "tool", command: "node --test", exit_code: 0 }],
+    }],
+  });
+  const sibling = await put(sandbox, "evidence.json", document);
+  const evidence = path.join(repo, "evidence.json");
+  await link(sibling, evidence);
+  const complete = ["move", created.id, "done"];
+  assert.match(tool(repo, "task", complete, 2).stderr, /hard-linked file:.*evidence\.json/);
+  assert.equal(await readFile(card, "utf8"), content);
+  assert.equal(await readFile(sibling, "utf8"), document);
+  await unlink(evidence);
+  const localEvidence = await put(repo, "actual/evidence.json", document);
+  const redirected = path.join(repo, "redirected");
+  await symlink(path.dirname(localEvidence), redirected, process.platform === "win32" ? "junction" : "dir");
+  await writeFile(card, content.replace("Artifact: evidence.json", "Artifact: redirected/evidence.json"));
+  assert.match(tool(repo, "task", complete, 2).stderr, /symbolic link:.*redirected/);
+  await writeFile(card, content);
+  await put(repo, "evidence.json", document + " ".repeat(1024 * 1024));
+  assert.match(tool(repo, "task", complete, 2).stderr, /file exceeds 1048576 bytes:.*evidence\.json/);
+  await put(repo, "evidence.json", "\uFEFF" + document);
+  const result = json(tool(repo, "task", complete));
+  assert.match(result.file, /[\\/]done[\\/]/);
+}));
+
 const appendArgs = (taskId, extra = []) => [
   "append", "--task-id", taskId, "--summary", "Delivered feature", "--sha", "aBc1234",
   "--evidence", "node --test (exit 0)", "--rollback", "Revert aBc1234", ...extra,
@@ -346,7 +445,11 @@ test("A2 history preserves prior bytes and runs independently of the task queue"
   await put(repo, configFile, '{"task_tracker":{"mode":"external","provider":"jira"}}');
   setup(repo, ["--force"]);
   assert.deepEqual(await readFile(history), original);
+  const before = await lstat(history, { bigint: true });
   const second = json(tool(repo, "history", appendArgs("TASK-2", ["--json"])));
+  const after = await lstat(history, { bigint: true });
+  assert.equal(after.dev, before.dev);
+  assert.equal(after.ino, before.ino);
   assert.equal(second.tracker_mode, "external");
   assert.equal(second.provider, "jira");
   const third = json(tool(repo, "history", appendArgs("TASK-1", ["--tracker-mode", "native"])));
@@ -538,7 +641,7 @@ test("A2 completion requires a receipt and rollback prepares task authority befo
   assert.match(rollback, /1\.[\s\S]*Task authority: external[\s\S]*before\s+running the v1\.18\.0 installer[\s\S]*2\. Run the previous pinned installer/);
   assert.match(rollback, /v1\.18\.0 still\s+seeds \x60memory\/kanban\/README\.md\x60/);
   assert.match(rollback, /v1\.17\.x does not\s+recognize \x60Task authority: external\x60/);
-  assert.match(rollback, /3\. Run the restored[\s\S]*before resuming task\s+writes[\s\S]*4\. Confirm that[\s\S]*\.aihaus\/history\/deliveries\.jsonl/);
+  assert.match(rollback, /3\. Run the restored[\s\S]*effective queue[\s\S]*4\. Confirm that[\s\S]*\.aihaus\/config\.json[\s\S]*\.aihaus\/history\/deliveries\.jsonl[\s\S]*legacy task records[\s\S]*5\. Resume task writers only after both checks pass/);
 });
 
 test("A3 contract routes product and owner blockers before worktree creation and pauses affected execution only", async () => {

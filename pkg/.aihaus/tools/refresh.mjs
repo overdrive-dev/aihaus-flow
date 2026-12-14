@@ -2,14 +2,15 @@
 
 import { spawnSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { access, chmod, lstat, mkdir, readdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
+import { access, chmod, lstat, mkdir, readdir, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { assertPathWithin } from "./path-safety.mjs";
+import { assertPathWithin, readSafeFile } from "./path-safety.mjs";
 import { resolveTaskTracker } from "./tracker-config.mjs";
 
 const minimumNodeMajor = 22;
 const packetRelative = ".aihaus/state/bootstrap/discovery.json";
 const maximumHashedBytes = 1024 * 1024;
+const maximumPacketBytes = 16 * 1024 * 1024;
 const hostAdapterPaths = new Set([
   ".agents/skills/aih-refresh/SKILL.md",
   ".claude/skills/aih-refresh/SKILL.md",
@@ -473,10 +474,13 @@ async function memoryTargets(repository, sources, warnings) {
     });
     if (info?.nlink > 1) {
       warnings.push("canonical memory target is hard-linked and was not read: " + relative);
+    } else if (info?.size > maximumHashedBytes && !info.isSymbolicLink()) {
+      warnings.push("canonical memory target exceeds " + maximumHashedBytes + " bytes and was not read: " + relative);
     } else if (info) {
-      const content = await readFile(file);
-      currentDigest = digest(content);
-      const text = markdownText(content);
+      const content = await readSafeFile(repository, file, { maxBytes: maximumHashedBytes });
+      if (!content) throw new Error("canonical memory target changed during refresh: " + relative);
+      currentDigest = digest(content.bytes);
+      const text = markdownText(content.bytes);
       status = templateHashes.get(spec.name) === digest(text) ? "template" : "existing";
       hasContent = status === "existing" && hasMemoryContent(text);
       hasProvenance = hasSourceProvenance(text, sources);
@@ -665,7 +669,9 @@ async function topicMemoryPages(repository, sources, canonicalPaths) {
   const pages = [];
   for (const { relative, file, size } of files) {
     if (size > maximumHashedBytes) continue;
-    const text = markdownText(await readFile(file));
+    const content = await readSafeFile(repository, file, { maxBytes: maximumHashedBytes });
+    if (!content) continue;
+    const text = markdownText(content.bytes);
     pages.push({
       target: {
         path: relative,
@@ -689,10 +695,9 @@ async function staleClaimsFor(repository, packet) {
   for (const target of packet.memoryTargets) {
     if (target.status !== "existing") continue;
     const file = path.join(repository, ...target.path.split("/"));
-    await assertPathWithin({ root: repository, candidate: file });
-    const info = await lstat(file);
-    if (!info.isFile() || info.nlink !== 1) continue;
-    const text = markdownText(await readFile(file));
+    const content = await readSafeFile(repository, file, { maxBytes: maximumHashedBytes });
+    if (!content) continue;
+    const text = markdownText(content.bytes);
     allTokens.push(...extractProvenanceTokens(text));
     pages.push({ target, text });
   }
@@ -828,12 +833,13 @@ async function discover(repository, taskTracker) {
       let text = null;
       let warning = null;
       if (info.size <= maximumHashedBytes) {
-        const content = await readFile(file);
-        text = content.toString("utf8");
+        const content = await readSafeFile(repository, file, { maxBytes: maximumHashedBytes });
+        if (!content) return { excluded: { path: relative, reason: "missing-worktree" } };
+        text = content.bytes.toString("utf8");
         if (isGeneratedAihausAdapter(relative, text)) {
           return { excluded: { path: relative, reason: "aihaus-managed-adapter" } };
         }
-        sha256 = digest(content);
+        sha256 = digest(content.bytes);
       } else {
         warning = "source exceeds hash limit and was not read: " + relative;
       }
@@ -927,17 +933,26 @@ async function discover(repository, taskTracker) {
   return { packet, warnings };
 }
 
-async function packetState(repository, packet) {
+async function packetState(repository, packet, mode, warnings) {
   const file = path.join(repository, ...packetRelative.split("/"));
   await assertPathWithin({ root: repository, candidate: file });
   const next = JSON.stringify(packet, null, 2) + "\n";
-  const present = await exists(file);
-  const current = present ? await readFile(file, "utf8") : null;
+  if (Buffer.byteLength(next) > maximumPacketBytes) throw new Error("new discovery packet exceeds " + maximumPacketBytes + " bytes");
+  let current;
+  let replaceLinkedPacket = false;
+  try {
+    current = await readSafeFile(repository, file, { maxBytes: maximumPacketBytes });
+  } catch (error) {
+    if (error.code !== "AIHAUS_HARD_LINK" || mode !== "apply") throw error;
+    // Keep the legacy apply behavior without reading through the shared inode.
+    replaceLinkedPacket = true;
+    warnings.push("discovery packet is hard-linked and will be replaced without reading it: " + packetRelative);
+  }
   return {
     file,
     next,
-    present,
-    same: current === next,
+    present: replaceLinkedPacket || current !== null,
+    same: current?.bytes.toString("utf8") === next,
     digest: digest(next),
   };
 }
@@ -997,8 +1012,8 @@ async function execute(options) {
   const repository = await repositoryRoot(options.repo);
   const taskTracker = await resolveTaskTracker(repository);
   const { packet, warnings } = await discover(repository, taskTracker);
-  const state = await packetState(repository, packet);
   const mode = options.status ? "status" : options.dryRun ? "dry-run" : "apply";
+  const state = await packetState(repository, packet, mode, warnings);
   const result = baseResult(repository, mode, packet, warnings, state);
 
   if (options.status) {

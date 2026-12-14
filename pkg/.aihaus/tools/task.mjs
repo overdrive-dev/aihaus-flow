@@ -3,7 +3,7 @@
 import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { realpathSync } from "node:fs";
-import { access, chmod, mkdir, readdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
+import { access, chmod, mkdir, readdir, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { assertDirectoryWithin, assertPathWithin, assertRegularFileWithin, readSafeFile } from "./path-safety.mjs";
@@ -198,7 +198,8 @@ async function locateTask(repo, id, { replaceLinkedCard = false } = {}) {
   if (!id) throw new Error("task ID is required");
   const taskLocation = await taskBoard(repo);
   const { board } = taskLocation;
-  // Only question and answer may replace a hard-linked card named explicitly by its file ID.
+  // Legacy question/answer replace the named card atomically, leaving its other hard link intact.
+  // See tests/contracts/task-tool.test.mjs (question and answer replace hard-linked task files).
   const linkedTaskId = replaceLinkedCard ? id : undefined;
   const matches = (await tasks(taskLocation, { linkedTaskId }))
     .filter((task) => task.id === id || path.basename(task.file, ".md") === id);
@@ -277,8 +278,11 @@ async function validateCompletion(content, repo) {
   if (artifacts.length !== 1) throw new Error("done requires one Artifact: <repository-relative.json> in Evidence");
   const artifact = artifacts[0][1].trim();
   if (path.isAbsolute(artifact)) throw new Error("Evidence Artifact must be repository-relative");
-  const checked = await assertPathWithin({ root: repo, candidate: path.join(repo, artifact) });
-  const document = JSON.parse((await readFile(checked.candidate, "utf8")).replace(/^\uFEFF/, ""));
+  const candidate = path.join(repo, artifact);
+  await assertPathWithin({ root: repo, candidate });
+  const evidence = await readSafeFile(repo, candidate, { maxBytes: 1024 * 1024 });
+  if (!evidence) throw new Error("Evidence Artifact is missing: " + artifact);
+  const document = JSON.parse(evidence.bytes.toString("utf8").replace(/^\uFEFF/, ""));
   const validation = validateEvidenceDocument(document);
   if (!validation.ok) throw new Error(`invalid completion evidence: ${validation.errors.join(", ")}`);
   if (document.verdict !== "PASS") throw new Error("done requires evidence verdict PASS");

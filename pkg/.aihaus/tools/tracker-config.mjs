@@ -1,10 +1,9 @@
 import path from "node:path";
-import { readSafeFile } from "./path-safety.mjs";
+import { readExactly, readSafeFile, withSafeFile } from "./path-safety.mjs";
 
 const configPath = ".aihaus/config.json";
 const trackerKeys = ["task_tracker", "gestor_tarefas"];
 const maxConfigBytes = 256 * 1024;
-const maxDecisionBytes = 1024 * 1024;
 const utf8 = new TextDecoder("utf-8", { fatal: true });
 
 export function isTrackerProvider(provider) {
@@ -74,42 +73,200 @@ async function readConfiguredTracker(repo) {
   return tracker && { ...tracker, source: configPath };
 }
 
-const inactiveStatusPattern = /^[ \t]*(?:(?:[-*+]|\d+\.)[ \t]+)?[`*_]*status[`*_]*:[`*_]*[ \t]*[`*_]*(?:proposed|draft|superseded|rejected)\b/im;
-const bareStatusSectionPattern = /^###[ \t]+status[ \t]*\n+(?:[-*+][ \t]+)?[`*_]*(?:proposed|draft|superseded|rejected)\b/im;
-const externalAuthorityPattern = /^[ \t]*(?:(?:[-*+]|\d+\.)[ \t]+)?[`*_]*task authority[`*_]*:[`*_]*[ \t]*[`*_]*external\b/im;
+const decisionChunkBytes = 64 * 1024;
+const inactiveStates = "(?:proposed|draft|superseded|rejected)\\b";
+const fieldPrefix = "^[ \\t]*(?:(?:[-*+]|\\d+\\.)[ \\t]+)?[`*_]*";
+const fieldSeparator = "[`*_]*:[`*_]*[ \\t]*[`*_]*";
+const inactiveStatusPattern = new RegExp(fieldPrefix + "status" + fieldSeparator + inactiveStates, "i");
+const bareStatusPattern = new RegExp("^(?:[-*+][ \\t]+)?[`*_]*" + inactiveStates, "i");
+const externalAuthorityPattern = new RegExp(fieldPrefix + "task authority" + fieldSeparator + "external\\b", "i");
 
-function hasActiveExternalAuthority(content) {
-  const cleaned = content
-    .replace(/^\uFEFF/, "")
-    .replace(/\r\n?/g, "\n")
-    .replace(/<!--[\s\S]*?-->/g, "")
-    .replace(/^(`{3,}|~{3,})[^\n]*\n[\s\S]*?^\1[ \t]*$/gm, "");
-  for (const h2Section of cleaned.split(/^(?=##(?!#)\s)/m)) {
-    const firstH3 = h2Section.search(/^###(?!#)\s/m);
-    const h2HeaderBody = firstH3 < 0 ? h2Section : h2Section.slice(0, firstH3);
-    if (inactiveStatusPattern.test(h2HeaderBody) || bareStatusSectionPattern.test(h2Section)) continue;
-    const subsections = firstH3 < 0 ? [h2Section] : [h2HeaderBody, ...h2Section.slice(firstH3).split(/^(?=###(?!#)\s)/m)];
-    for (const subsection of subsections) {
-      if (inactiveStatusPattern.test(subsection)) continue;
-      if (externalAuthorityPattern.test(subsection)) return true;
+async function decisionLayout(handle, size, source) {
+  const bytes = Buffer.alloc(decisionChunkBytes);
+  const decoder = new TextDecoder("utf-8", { fatal: true });
+  let lastCommentClose = -1;
+  let trailing = "";
+  let start = 0;
+  for (let offset = 0; offset < size; offset += decisionChunkBytes) {
+    const length = Math.min(decisionChunkBytes, size - offset);
+    await readExactly(handle, bytes, length, offset, source);
+    if (offset === 0 && bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) start = 3;
+    try {
+      decoder.decode(bytes.subarray(0, length), { stream: offset + length < size });
+    } catch {
+      throw new Error(source + ": invalid UTF-8");
+    }
+    const probe = trailing + bytes.toString("latin1", 0, length);
+    const close = probe.lastIndexOf("-->");
+    if (close !== -1) lastCommentClose = offset - trailing.length + close;
+    trailing = probe.slice(-2);
+  }
+  return { start, lastCommentClose };
+}
+
+function separatorAt(bytes, index) {
+  if (bytes[index] === 0x0d) return bytes[index + 1] === 0x0a ? 2 : 1;
+  if (bytes[index] === 0x0a) return 1;
+  if (bytes[index] === 0xe2 && bytes[index + 1] === 0x80 &&
+      (bytes[index + 2] === 0xa8 || bytes[index + 2] === 0xa9)) return 3;
+  return 0;
+}
+
+function prefixGroup(byte) {
+  if (byte === 0x20 || byte === 0x09) return "space";
+  if (byte >= 0x30 && byte <= 0x39) return "digits";
+  if (byte === 0x60 || byte === 0x2a || byte === 0x5f) return "emphasis";
+  return null;
+}
+
+async function* decisionLines(handle, size, source, lastCommentClose, start) {
+  const bytes = Buffer.alloc(decisionChunkBytes + 3);
+  // The legacy fields have fixed prefixes apart from runs of whitespace,
+  // digits and emphasis. Keep those runs distinguishable without storing long lines.
+  const prefix = Buffer.alloc(128);
+  let length = 0;
+  let group = null;
+  let run = 0;
+  let marker = 0;
+  let fenceLength = 0;
+  let stillOpening = true;
+  let canClose = true;
+  let inComment = false;
+  let position = start;
+  const line = (next, separator) => ({
+    text: prefix.toString("utf8", 0, length),
+    fenceLength: fenceLength >= 3 ? fenceLength : 0,
+    marker, canClose, next, separator,
+  });
+
+  while (position < size) {
+    const end = Math.min(size, position + decisionChunkBytes);
+    const available = Math.min(size, end + 3) - position;
+    await readExactly(handle, bytes, available, position, source);
+    const chunkStart = position;
+    const chunk = bytes.subarray(0, available);
+    while (position < end) {
+      const index = position - chunkStart;
+      if (inComment) {
+        if (bytes[index] === 0x2d && bytes[index + 1] === 0x2d && bytes[index + 2] === 0x3e) {
+          position += 3;
+          inComment = false;
+        } else {
+          position++;
+        }
+        continue;
+      }
+      const byte = bytes[index];
+      if (byte === 0x3c && position + 4 <= lastCommentClose &&
+          bytes[index + 1] === 0x21 && bytes[index + 2] === 0x2d && bytes[index + 3] === 0x2d) {
+        inComment = true;
+        position += 4;
+        continue;
+      }
+      const separator = separatorAt(chunk, index);
+      if (separator) {
+        position += separator;
+        yield line(position, separator === 3 ? "unicode" : "newline");
+        length = 0;
+        group = null;
+        run = 0;
+        marker = 0;
+        fenceLength = 0;
+        stillOpening = true;
+        canClose = true;
+        continue;
+      }
+      if (length === 0) marker = byte;
+      if (stillOpening && byte === marker && (marker === 0x60 || marker === 0x7e)) {
+        fenceLength++;
+      } else {
+        stillOpening = false;
+        canClose &&= byte === 0x20 || byte === 0x09;
+      }
+      const nextGroup = prefixGroup(byte);
+      run = nextGroup && nextGroup === group ? Math.min(run + 1, 3) : 1;
+      group = nextGroup;
+      if (run <= 2 && length < prefix.length) prefix[length++] = byte;
+      position++;
     }
   }
-  return false;
+  if (length) yield line(size, "");
+}
+
+async function* legacyMarkdownLines(handle, size, source) {
+  const { start, lastCommentClose } = await decisionLayout(handle, size, source);
+  const linesFrom = (position) => decisionLines(handle, size, source, lastCommentClose, position);
+  let lines = linesFrom(start);
+  const noClosingFenceAtMost = new Map();
+  for (;;) {
+    const { value: line, done } = await lines.next();
+    if (done) return;
+    if (line.fenceLength > (noClosingFenceAtMost.get(line.marker) ?? 0) && line.separator) {
+      // A legacy opener uses the longest matching closing delimiter. An
+      // unmatched opener remains text, so look ahead with a second bounded reader.
+      let closing;
+      let pastOpeningLine = line.separator === "newline";
+      for await (const candidate of linesFrom(line.next)) {
+        if (pastOpeningLine && candidate.canClose && candidate.marker === line.marker &&
+            candidate.fenceLength && candidate.fenceLength <= line.fenceLength &&
+            (!closing || candidate.fenceLength > closing.fenceLength)) {
+          closing = candidate;
+          if (closing.fenceLength === line.fenceLength) break;
+        }
+        pastOpeningLine ||= candidate.separator === "newline";
+      }
+      if (closing) {
+        await lines.return();
+        lines = linesFrom(closing.next);
+        if (closing.separator) yield { text: "", separator: closing.separator };
+        continue;
+      }
+      noClosingFenceAtMost.set(line.marker, line.fenceLength);
+    }
+    yield line;
+  }
+}
+
+async function hasActiveExternalAuthority(handle, size, source) {
+  let activeSubsection = false;
+  let external = false;
+  let inactive = false;
+  let skipSection = false;
+  let inSubsection = false;
+  let bareStatus = false;
+  for await (const { text, separator } of legacyMarkdownLines(handle, size, source)) {
+    const heading = /^#{2,3}(?=\s)/.exec(text)?.[0]
+      ?? (separator && /^#{2,3}$/.test(text) ? text : null);
+    if (heading) {
+      activeSubsection ||= external && !inactive;
+      if (heading === "##") {
+        if (activeSubsection && !skipSection) return true;
+        activeSubsection = false;
+        inSubsection = false;
+        skipSection = false;
+      } else {
+        inSubsection = true;
+      }
+      external = false;
+      inactive = false;
+    }
+    if (bareStatus && bareStatusPattern.test(text)) skipSection = true;
+    bareStatus = separator === "newline" &&
+      (/^###[ \t]+status[ \t]*$/i.test(text) || (bareStatus && text === ""));
+    inactive ||= inactiveStatusPattern.test(text);
+    if (!inSubsection && inactive) skipSection = true;
+    external ||= externalAuthorityPattern.test(text);
+  }
+  return !skipSection && (activeSubsection || (external && !inactive));
 }
 
 async function legacyExternalSource(repo) {
   for (const name of ["decisions.md", "procedures.md"]) {
     const source = ".aihaus/memory/project/" + name;
     const candidate = path.join(repo, source);
-    const file = await readSafeFile(repo, candidate, { maxBytes: maxDecisionBytes });
-    if (!file) continue;
-    let text;
-    try {
-      text = utf8.decode(file.bytes);
-    } catch {
-      throw new Error(source + ": invalid UTF-8");
-    }
-    if (hasActiveExternalAuthority(text)) return source;
+    const external = await withSafeFile(repo, candidate, {}, (handle, info) =>
+      hasActiveExternalAuthority(handle, Number(info.size), source));
+    if (external) return source;
   }
   return null;
 }
