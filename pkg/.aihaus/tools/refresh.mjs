@@ -628,7 +628,7 @@ function blockDeclaredSources(block, knownPaths) {
     );
 }
 
-async function topicMemoryPages(repository, sources, canonicalPaths) {
+async function topicMemoryFiles(repository, canonicalPaths, warnings) {
   const projectRoot = path.join(repository, ".aihaus", "memory", "project");
   await assertPathWithin({ root: repository, candidate: projectRoot });
   const rootInfo = await lstat(projectRoot).catch((error) => {
@@ -651,7 +651,7 @@ async function topicMemoryPages(repository, sources, canonicalPaths) {
     if (info.isFile()) {
       if (!name.toLowerCase().endsWith(".md") || name.toLowerCase() === "readme.md") continue;
       const relative = `.aihaus/memory/project/${name}`;
-      if (info.nlink === 1 && !canonicalPaths.has(relative)) files.push({ relative, file: candidate, size: info.size });
+      if (!canonicalPaths.some((canonical) => samePath(canonical, relative))) files.push({ relative, file: candidate, info });
     } else if (info.isDirectory()) {
       const subEntries = (await readdir(candidate)).sort((left, right) => left.localeCompare(right));
       for (const subName of subEntries) {
@@ -661,17 +661,26 @@ async function topicMemoryPages(repository, sources, canonicalPaths) {
           if (error.code === "ENOENT") return null;
           throw error;
         });
-        if (!subInfo || !subInfo.isFile() || subInfo.isSymbolicLink() || subInfo.nlink !== 1) continue;
+        if (!subInfo || !subInfo.isFile() || subInfo.isSymbolicLink()) continue;
         await assertPathWithin({ root: repository, candidate: subCandidate });
         const relative = `.aihaus/memory/project/${name}/${subName}`;
-        if (!canonicalPaths.has(relative)) files.push({ relative, file: subCandidate, size: subInfo.size });
+        files.push({ relative, file: subCandidate, info: subInfo });
       }
     }
   }
 
+  return files.map(({ relative, file, info }) => {
+    const reason = info.nlink > 1 ? "is hard-linked"
+      : info.size > maximumHashedBytes ? "exceeds " + maximumHashedBytes + " bytes" : null;
+    if (reason) warnings.push("topic memory page " + reason + " and was not read: " + relative);
+    return { relative, file, readable: !reason };
+  });
+}
+
+async function topicMemoryPages(repository, sources, files) {
   const pages = [];
-  for (const { relative, file, size } of files) {
-    if (size > maximumHashedBytes) continue;
+  for (const { relative, file, readable } of files) {
+    if (!readable) continue;
     const content = await readSafeFile(repository, file, { maxBytes: maximumHashedBytes });
     if (!content) continue;
     const text = markdownText(content.bytes);
@@ -687,12 +696,11 @@ async function topicMemoryPages(repository, sources, canonicalPaths) {
   return pages;
 }
 
-async function staleClaimsFor(repository, packet) {
+async function staleClaimsFor(repository, packet, topicFiles) {
   const claims = [];
   const commitCache = new Map();
   const reviewCache = new Map();
   const currentSources = new Map(packet.sources.map((source) => [source.path, source]));
-  const canonicalPaths = new Set(packet.memoryTargets.map((target) => target.path));
   const pages = [];
   const allTokens = [];
   for (const target of packet.memoryTargets) {
@@ -704,7 +712,7 @@ async function staleClaimsFor(repository, packet) {
     allTokens.push(...extractProvenanceTokens(text));
     pages.push({ target, text });
   }
-  for (const page of await topicMemoryPages(repository, packet.sources, canonicalPaths)) {
+  for (const page of await topicMemoryPages(repository, packet.sources, topicFiles)) {
     allTokens.push(...extractProvenanceTokens(page.text));
     pages.push(page);
   }
@@ -881,6 +889,7 @@ async function discover(repository, taskTracker) {
   const conflicts = identityConflicts(manifests);
   const layout = layoutFacts(safePaths.filter((relative) => !hostAdapterPaths.has(normalize(relative))));
   const targets = await memoryTargets(repository, sources, warnings);
+  const topicFiles = await topicMemoryFiles(repository, targets.map(({ path }) => path), warnings);
   const readiness = readinessFor(sources, targets);
   if (!commit) warnings.push("repository has no reviewed Git commit; provenance is worktree-only");
   if (sourcePaths(sources, "adapter").length === 0) {
@@ -933,7 +942,7 @@ async function discover(repository, taskTracker) {
       canonicalMemory: ".aihaus/memory/project/",
     },
   };
-  return { packet, warnings };
+  return { packet, warnings, topicFiles };
 }
 
 async function packetState(repository, packet, mode, warnings) {
@@ -960,10 +969,11 @@ async function packetState(repository, packet, mode, warnings) {
   };
 }
 
-function baseResult(repository, mode, packet, warnings, state) {
+function baseResult(repository, mode, packet, warnings, state, topicFiles) {
   const preserved = packet.memoryTargets
     .filter((target) => target.status !== "missing")
-    .map((target) => target.path);
+    .map((target) => target.path)
+    .concat(topicFiles.map(({ relative }) => relative));
   if (state.present && state.same) preserved.push(packetRelative);
   return {
     schema: "aihaus.bootstrap.result.v1",
@@ -1014,10 +1024,10 @@ async function execute(options) {
   assertNodeRuntime();
   const repository = await repositoryRoot(options.repo);
   const taskTracker = await resolveTaskTracker(repository);
-  const { packet, warnings } = await discover(repository, taskTracker);
+  const { packet, warnings, topicFiles } = await discover(repository, taskTracker);
   const mode = options.status ? "status" : options.dryRun ? "dry-run" : "apply";
   const state = await packetState(repository, packet, mode, warnings);
-  const result = baseResult(repository, mode, packet, warnings, state);
+  const result = baseResult(repository, mode, packet, warnings, state, topicFiles);
 
   if (options.status) {
     result.packet.action = state.present ? state.same ? "unchanged" : "stale" : "missing";
@@ -1030,7 +1040,7 @@ async function execute(options) {
       memoryReadiness: packet.readiness.memoryReadiness,
       stale: state.present ? !state.same : null,
       memoryGaps: memoryGapsFor(packet),
-      staleClaims: await staleClaimsFor(repository, packet),
+      staleClaims: await staleClaimsFor(repository, packet, topicFiles),
     };
     return result;
   }
