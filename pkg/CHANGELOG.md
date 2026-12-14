@@ -1,17 +1,27 @@
 # Changelog
 
-## Unreleased (v1.19.0 candidate)
+## 1.19.0 - 2026-12-14
 
-- Select the native or external task queue in project-owned `.aihaus/config.json`.
-  The legacy external authority marker still works as a fallback. The external
-  queue leaves old Markdown tasks available for read-only lookup.
-- Record append-only technical deliveries with `history.mjs` in either mode.
-- Refine tasks read-only before opening a worktree, route blocking decisions
-  to Product or Owner, and apply Anti-Chute during implementation.
-- Use Tech Lead and Dev as aliases for the existing role files. P0.2 assigns
-  task resource creation and cleanup to the Tech Lead.
-- See the [v1.19.0 candidate compatibility and rollback notes](https://github.com/overdrive-dev/aihaus-flow/blob/main/docs/v1.19.0-compatibility.md)
-  for migration from 1.17.x or 1.18.x and the six-environment matrix.
+- Select the native or external task queue in project-owned `.aihaus/config.json`
+  using `task_tracker` or its alias `gestor_tarefas`. An explicit selection
+  takes precedence over the legacy `Task authority: external` marker. Without
+  either, the native file kanban is the default. In external mode, existing
+  Markdown tasks remain available for read-only lookup.
+- Record append-only technical deliveries with `history.mjs` in
+  `.aihaus/history/deliveries.jsonl` in either mode.
+- Refine tasks in read-only mode before opening a worktree. The two decision
+  gates (2 Peneiras) send blocking product decisions to Product and blocking
+  risk or authority decisions to the Owner. Anti-Chute pauses the affected
+  work and routes unexpected material questions back to the applicable gate.
+- Tech Lead and Dev are aliases for `orchestrator` and `implementer`.
+  P0.2 reserves task resource creation and cleanup for the Tech Lead.
+- Task tools deliberately reject cards with more than one hard link
+  (decision `dec-20261214-aihaus-flow-v8-hardlinks-po`). Commands including
+  `question` and `answer` exit with code 2 before reading or changing the
+  card. Single-link cards continue to work.
+- See the [v1.19.0 compatibility and rollback notes](https://github.com/overdrive-dev/aihaus-flow/blob/main/docs/v1.19.0-compatibility.md)
+  for upgrades from 1.17.x or 1.18.x, rollback to v1.18.0, and the
+  six-environment compatibility matrix.
 
 ## 1.18.0 - 2026-12-02
 
