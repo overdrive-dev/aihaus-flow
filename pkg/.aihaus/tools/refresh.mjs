@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { access, chmod, lstat, mkdir, readdir, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { assertDirectoryWithin, assertPathWithin, readSafeFile, sameFile } from "./path-safety.mjs";
+import { assertDirectoryWithin, assertPathWithin, assertRegularFileWithin, readSafeFile, sameFile } from "./path-safety.mjs";
 import { resolveTaskTracker } from "./tracker-config.mjs";
 
 const minimumNodeMajor = 22;
@@ -564,6 +564,7 @@ function cleanCitedToken(token) {
 }
 
 function resolveCitedPath(token, knownPaths = null) {
+  if (knownPaths?.has(token)) return token;
   const raw = cleanCitedToken(token);
   return knownPaths?.has(raw) ? raw : normalize(raw);
 }
@@ -703,10 +704,10 @@ function reviewedPaths(repository, reviewed) {
     if (separator < 0) continue;
     const header = record.slice(0, separator).match(/^[0-7]{6} (tree|blob|commit) [0-9a-f]{40}(?:[0-9a-f]{24})?$/);
     const rawName = record.slice(separator + 1);
-    if (!header || !rawName || rawName === "." || rawName === ".." || /[\\/]/.test(rawName)) continue;
+    if (!header || !rawName || rawName === "." || rawName === ".." || rawName.includes("/")) continue;
     if (isInternal(rawName) || isSensitive(rawName)) continue;
     if (header[1] === "tree") {
-      if (!isSensitive(rawName + "/_")) allowedTopTrees.push(rawName);
+      if (!rawName.includes("\\") && !isSensitive(rawName + "/_")) allowedTopTrees.push(rawName);
     } else {
       paths.add(rawName);
     }
@@ -740,7 +741,12 @@ function reviewedPaths(repository, reviewed) {
 
 async function sourceExists(repository, relative) {
   if (process.platform === "win32" && relative.includes("\\")) return false;
-  return exists(path.join(repository, ...relative.split("/")));
+  const candidate = path.join(repository, ...relative.split("/"));
+  try {
+    return Boolean(await assertRegularFileWithin({ root: repository, candidate, rejectHardLinks: false }));
+  } catch {
+    return false;
+  }
 }
 
 async function staleClaimsFor(repository, packet, topicFiles) {
@@ -748,6 +754,16 @@ async function staleClaimsFor(repository, packet, topicFiles) {
   const commitCache = new Map();
   const reviewCache = new Map();
   const currentSources = new Map(packet.sources.map((source) => [source.path, source]));
+  const knownWorkingPaths = new Set(currentSources.keys());
+  for (const { path, reason } of packet.excluded ?? []) {
+    if (
+      (reason === "missing-worktree" || reason === "symbolic-link" || reason === "hard-linked-file") &&
+      !isInternal(path) &&
+      !isSensitive(path)
+    ) {
+      knownWorkingPaths.add(path);
+    }
+  }
   const pages = [];
   const allTokens = [];
   for (const target of packet.memoryTargets) {
@@ -767,7 +783,7 @@ async function staleClaimsFor(repository, packet, topicFiles) {
 
   for (const { target, text } of pages) {
     const allPageCommits = citedCommits(repository, text, commitCache);
-    const knownPaths = new Set(currentSources.keys());
+    const knownPaths = new Set(knownWorkingPaths);
     for (const reviewed of allPageCommits) {
       if (!reviewCache.has(reviewed)) {
         reviewCache.set(reviewed, {

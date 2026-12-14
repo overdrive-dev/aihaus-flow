@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { lstat, link, mkdir, mkdtemp, readdir, readFile, rename, rm, rmdir, symlink, truncate, unlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -538,10 +539,12 @@ test("A1 refresh never turns a historical root name with a backslash into a recu
   const reviewed = fixtureCommit(repo, [
     "040000 tree " + tree + "\t.aihaus",
     "040000 tree " + tree + "\tsrc",
+    "040000 tree " + tree + "\tsrc\\archive",
     "100644 blob " + blob + "\tsrc\\old.mjs",
   ]);
   const rawEntries = run("git", ["ls-tree", "--name-only", "-z", reviewed], repo).stdout.split("\0");
   assert.ok(rawEntries.includes("src\\old.mjs"));
+  assert.ok(rawEntries.includes("src\\archive"));
   const page = ".aihaus/memory/project/operations.md";
   await put(repo, page, "# Test fixture\n\n- Source: `src/rule.mjs` (reviewed " + reviewed + ").\n");
 
@@ -639,6 +642,113 @@ test("A1 refresh tracks sources cited with literal POSIX backslashes", { skip: p
     changed: [{ page: literalPage, source: literalSource, reviewed, reason: "source-changed-since-review" }],
     missing: [{ page: literalPage, source: literalSource, reviewed, reason: "source-missing" }],
   });
+}));
+
+test("A1 refresh reports redirected sources as missing without probing the external target", () => withRepo(async (repo, sandbox) => {
+  setup(repo);
+  const outside = await put(sandbox, "outside/report.md", "External fixture\n");
+  const alias = path.join(repo, "redirected");
+  const direct = path.join(repo, "direct.md");
+  await put(repo, ".gitignore", "/redirected\n/direct.md\n");
+  await symlink(path.dirname(outside), alias, process.platform === "win32" ? "junction" : "dir");
+  const sources = ["redirected/report.md"];
+  if (process.platform !== "win32") {
+    await symlink(outside, direct, "file");
+    sources.push("direct.md");
+  }
+  const page = ".aihaus/memory/project/operations.md";
+  const digest = createHash("sha256").update("Original report\n").digest("hex");
+  await put(repo, page, "# Test fixture\n\n" + sources.map((source) =>
+    "- Source: `" + source + "` (sha256:" + digest + ").\n").join("\n"));
+
+  const preventTargetProbe = [
+    'import fs from "node:fs";',
+    'import path from "node:path";',
+    'import { syncBuiltinESMExports } from "node:module";',
+    'const blocked = new Set(' + JSON.stringify([outside, path.dirname(outside), path.join(alias, "report.md")]) + ');',
+    'const direct = ' + JSON.stringify(direct) + ';',
+    'for (const method of ["access", "lstat", "stat", "realpath", "readdir", "readFile", "open"]) {',
+    '  const original = fs.promises[method];',
+    '  fs.promises[method] = async (file, ...args) => {',
+    '    if (typeof file === "string") {',
+    '      const candidate = path.resolve(file);',
+    '      if (blocked.has(candidate) || (candidate === direct && method !== "lstat")) {',
+    '        process.stderr.write("unexpected external source probe: " + method + "\\n");',
+    '        if (method === "access") return;',
+    '        throw new Error("external source fixture must not be inspected");',
+    '      }',
+    '    }',
+    '    return original(file, ...args);',
+    '  };',
+    '}',
+    'syncBuiltinESMExports();',
+  ].join("\n");
+  const hook = "data:text/javascript," + encodeURIComponent(preventTargetProbe);
+  const script = path.join(repo, ".aihaus/tools/refresh.mjs");
+  const output = run(process.execPath, ["--import", hook, script, "--repo", repo, "--status", "--json"], repo);
+  assert.deepEqual(json(output).status.staleClaims.filter((claim) => claim.page === page),
+    sources.map((source) => ({ page, source, reason: "source-missing" })));
+  assert.doesNotMatch(output.stderr, /unexpected external source probe/);
+}));
+
+test("A1 refresh matches exact POSIX citations before stripping punctuation", { skip: process.platform === "win32" }, () => withRepo(async (repo) => {
+  setup(repo);
+  const original = "Reviewed fixture\n";
+  const blob = run("git", ["hash-object", "-w", "--stdin"], repo, 0, original).stdout.trim();
+  const plain = "notes.md";
+  const dotted = "notes.md.";
+  const colon = "notes.md:10";
+  const reviewed = fixtureCommit(repo, [plain, dotted, colon].map((source) => "100644 blob " + blob + "\t" + source));
+  await put(repo, plain, original);
+  await put(repo, dotted, "Changed dotted fixture\n");
+  run("git", ["add", "--", plain, dotted], repo);
+
+  const page = ".aihaus/memory/project/operations.md";
+  await put(repo, page, "# Test fixture\n\n" + [dotted, colon, "notes.md:11"].map((source) =>
+    "- Source: `" + source + "` (reviewed " + reviewed + ").\n").join("\n"));
+  assert.deepEqual(json(refresh(repo)).status.staleClaims.filter((claim) => claim.page === page), [
+    { page, source: dotted, reviewed, reason: "source-changed-since-review" },
+    { page, source: colon, reviewed, reason: "source-missing" },
+  ]);
+}));
+
+test("A1 refresh keeps the identity of a missing literal POSIX source cited by hash", { skip: process.platform === "win32" }, () => withRepo(async (repo) => {
+  setup(repo);
+  const original = "Matching report bytes\n";
+  const digest = createHash("sha256").update(original).digest("hex");
+  const literalSource = "reports/quarter\\totals.md";
+  const nestedSource = "reports/quarter/totals.md";
+  const literalFile = await put(repo, literalSource, original);
+  await put(repo, nestedSource, original);
+  run("git", ["add", "--", ":(literal)" + literalSource, nestedSource], repo);
+  await unlink(literalFile);
+
+  const page = ".aihaus/memory/project/operations.md";
+  await put(repo, page, "# Test fixture\n\n- Source: `" + literalSource + "` (sha256:" + digest + ").\n");
+  const result = json(refresh(repo));
+  assert.ok(result.sources.some(({ path, sha256 }) => path === nestedSource && sha256 === digest));
+  assert.deepEqual(result.skipped.find(({ path }) => path === literalSource), {
+    path: literalSource, reason: "missing-worktree",
+  });
+  assert.deepEqual(result.status.staleClaims.filter((claim) => claim.page === page), [
+    { page, source: literalSource, reason: "source-missing" },
+  ]);
+}));
+
+test("A1 refresh recognizes a stable reviewed POSIX root file with a literal backslash", { skip: process.platform === "win32" }, () => withRepo(async (repo) => {
+  setup(repo);
+  const original = "Reviewed root report\n";
+  const source = "weekly\\totals.md";
+  const blob = run("git", ["hash-object", "-w", "--stdin"], repo, 0, original).stdout.trim();
+  const reviewed = fixtureCommit(repo, ["100644 blob " + blob + "\t" + source]);
+  await put(repo, source, original);
+  run("git", ["add", "--", ":(literal)" + source], repo);
+
+  const page = ".aihaus/memory/project/operations.md";
+  await put(repo, page, "# Test fixture\n\n- Source: `" + source + "` (reviewed " + reviewed + ").\n");
+  const result = json(refresh(repo));
+  assert.ok(result.sources.some(({ path }) => path === source));
+  assert.deepEqual(result.status.staleClaims.filter((claim) => claim.page === page), []);
 }));
 
 test("A1 refresh keeps reviewed Git queries bounded with a large historical root", () => withRepo(async (repo) => {
