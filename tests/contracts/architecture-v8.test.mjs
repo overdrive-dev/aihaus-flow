@@ -420,8 +420,10 @@ test("A1 refresh never enters sensitive topic directories or reads sensitive pag
   await put(repo, sensitiveRootFile, "{}\n");
   const sensitiveCodeDirectoryFile = "token.js/note.txt";
   await put(repo, sensitiveCodeDirectoryFile, "Synthetic fixture\n");
+  const sensitiveEnvDirectoryFile = ".env.d/config.txt";
+  await put(repo, sensitiveEnvDirectoryFile, "Synthetic fixture\n");
   run("git", ["add", "-f", "--", "README.md", applicationSource, privatePages[1],
-    sensitiveRootFile, sensitiveCodeDirectoryFile], repo);
+    sensitiveRootFile, sensitiveCodeDirectoryFile, sensitiveEnvDirectoryFile], repo);
   run("git", ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.test",
     "-c", "commit.gpgsign=false", "commit", "-qm", "Tracked fixtures"], repo);
   const reviewed = run("git", ["rev-parse", "HEAD"], repo).stdout.trim();
@@ -464,6 +466,9 @@ test("A1 refresh never enters sensitive topic directories or reads sensitive pag
     '    }',
     '    if (recursiveTree && paths.includes(' + JSON.stringify(sensitiveCodeDirectoryFile) + ')) {',
     '      throw new Error("Git recursively listed a sensitive directory with a code extension");',
+    '    }',
+    '    if (recursiveTree && paths.some((name) => name.startsWith(".env.d/"))) {',
+    '      throw new Error("Git recursively listed a sensitive environment directory");',
     '    }',
     '  }',
     '  return result;',
@@ -533,6 +538,50 @@ test("A1 refresh never turns a historical root name with a backslash into a recu
   assert.deepEqual(result.status.staleClaims.find((claim) => claim.page === page), {
     page, source: "src/rule.mjs", reviewed, reason: "source-missing",
   });
+}));
+
+test("A1 refresh keeps nested historical Git paths with literal backslashes distinct", () => withRepo(async (repo) => {
+  setup(repo);
+  const original = "Reviewed fixture\n";
+  const blob = run("git", ["hash-object", "-w", "--stdin"], repo, 0, original).stdout.trim();
+  const annual = fixtureTree(repo, ["100644 blob " + blob + "\ttotals.md"]);
+  const reports = fixtureTree(repo, [
+    "100644 blob " + blob + "\tquarter\\totals.md",
+    "100644 blob " + blob + "\tannual\\totals.md",
+    "040000 tree " + annual + "\tannual",
+    "100644 blob " + blob + "\tsummary.md",
+  ]);
+  const reviewed = fixtureCommit(repo, ["040000 tree " + reports + "\treports"]);
+  const newSource = "reports/quarter/totals.md";
+  const changedSource = "reports/summary.md";
+  const unchangedSource = "reports/annual/totals.md";
+  await put(repo, newSource, "New fixture\n");
+  await put(repo, changedSource, "Changed fixture\n");
+  await put(repo, unchangedSource, original);
+  run("git", ["add", "--", newSource, changedSource, unchangedSource], repo);
+  const indexOnlyPath = "reports/quarter\\totals.md";
+  if (process.platform === "win32") {
+    const staged = run("git", ["-c", "core.protectNTFS=false", "update-index", "-z", "--index-info"],
+      repo, 0, "100644 " + blob + "\t" + indexOnlyPath + "\0");
+    const paths = run("git", ["ls-files", "--cached", "-z"], repo).stdout.split("\0");
+    assert.ok(paths.includes(indexOnlyPath), staged.stderr);
+  }
+
+  const page = ".aihaus/memory/project/operations.md";
+  await put(repo, page, "# Test fixture\n\n" + [newSource, changedSource, unchangedSource].map((source) =>
+    "- Source: `" + source + "` (reviewed " + reviewed + ").\n").join("\n"));
+
+  const result = json(refresh(repo));
+  assert.deepEqual(result.status.staleClaims.filter((claim) => claim.page === page), [
+    { page, source: newSource, reviewed, reason: "source-not-at-review" },
+    { page, source: changedSource, reviewed, reason: "source-changed-since-review" },
+  ]);
+  if (process.platform === "win32") {
+    assert.deepEqual(result.skipped.find(({ path }) => path === indexOnlyPath), {
+      path: indexOnlyPath, reason: "missing-worktree",
+    });
+    assert.ok(result.sources.some(({ path }) => path === newSource));
+  }
 }));
 
 test("A1 refresh keeps reviewed Git queries bounded with a large historical root", () => withRepo(async (repo) => {

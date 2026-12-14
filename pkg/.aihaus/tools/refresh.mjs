@@ -227,7 +227,7 @@ function git(repository, args, allowFailure = false, input = undefined) {
 
 function gitPaths(repository, args, allowFailure = false) {
   const output = git(repository, args, allowFailure);
-  return output === null ? [] : output.split("\0").filter(Boolean).map(normalize);
+  return output === null ? [] : output.split("\0").filter(Boolean);
 }
 
 async function repositoryRoot(requested) {
@@ -704,10 +704,10 @@ function reviewedPaths(repository, reviewed) {
     const header = record.slice(0, separator).match(/^[0-7]{6} (tree|blob|commit) [0-9a-f]{40}(?:[0-9a-f]{24})?$/);
     const rawName = record.slice(separator + 1);
     if (!header || !rawName || rawName === "." || rawName === ".." || /[\\/]/.test(rawName)) continue;
-    if (isInternal(rawName)) continue;
+    if (isInternal(rawName) || isSensitive(rawName)) continue;
     if (header[1] === "tree") {
       if (!isSensitive(rawName + "/_")) allowedTopTrees.push(rawName);
-    } else if (!isSensitive(rawName)) {
+    } else {
       paths.add(rawName);
     }
   }
@@ -870,6 +870,9 @@ async function discover(repository, taskTracker) {
   for (let offset = 0; offset < candidates.length; offset += batchSize) {
     const batch = candidates.slice(offset, offset + batchSize);
     const outcomes = await Promise.all(batch.map(async ({ relative, kinds }) => {
+      if (process.platform === "win32" && relative.includes("\\")) {
+        return { excluded: { path: relative, reason: "missing-worktree" } };
+      }
       const file = path.join(repository, ...relative.split("/"));
       await ensureParentWithin(file);
       let info;
