@@ -403,8 +403,18 @@ test("A1 refresh never enters sensitive topic directories or reads sensitive pag
   const content = "# Test fixture\n\n- Discuss `removed-source.mjs`.\n";
   const privateFiles = await Promise.all(privatePages.map((page) => put(repo, page, content)));
   await put(repo, publicPage, content);
+  await put(repo, "README.md", "# Original tracked fixture\n");
+  run("git", ["add", "-f", "--", "README.md", privatePages[1]], repo);
+  run("git", ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.test",
+    "-c", "commit.gpgsign=false", "commit", "-qm", "Tracked fixtures"], repo);
+  await writeFile(privateFiles[1], content + "\nChanged tracked fixture.\n");
+  await put(repo, "README.md", "# Updated tracked fixture\n");
+  await put(repo, "PROJECT-BRIEF.md", "# Untracked fixture\n");
+  const untracked = run("git", ["ls-files", "--others", "--exclude-standard", "-z"], repo).stdout.split("\0");
+  assert.ok(untracked.includes(privatePages[0]));
 
   const rejectAccess = [
+    'import childProcess from "node:child_process";',
     'import fs from "node:fs";',
     'import path from "node:path";',
     'import { syncBuiltinESMExports } from "node:module";',
@@ -421,6 +431,16 @@ test("A1 refresh never enters sensitive topic directories or reads sensitive pag
     'const privateFiles = new Set(' + JSON.stringify(privateFiles) + ');',
     'guard("open", privateFiles);',
     'guard("readFile", privateFiles);',
+    'const spawnSync = childProcess.spawnSync;',
+    'childProcess.spawnSync = (command, args, options) => {',
+    '  const result = spawnSync(command, args, options);',
+    '  const inventory = args[2] === "ls-files" || (args[2] === "diff" && args[3] === "HEAD");',
+    '  if (command === "git" && args[0] === "-C" && inventory && result.status === 0 &&',
+    '      result.stdout.split("\\0").some((name) => name.startsWith(".aihaus/"))) {',
+    '    throw new Error("Git inventory returned an internal fixture path: " + args.slice(2, 4).join(" "));',
+    '  }',
+    '  return result;',
+    '};',
     'syncBuiltinESMExports();',
   ].join("\n");
   const hook = "data:text/javascript," + encodeURIComponent(rejectAccess);
@@ -428,6 +448,8 @@ test("A1 refresh never enters sensitive topic directories or reads sensitive pag
   for (const args of [["--status"], ["--dry-run"], []]) {
     const result = json(run(process.execPath, ["--import", hook, script, "--repo", repo, "--json", ...args], repo));
     assert.ok(result.preserved.includes(publicPage));
+    assert.equal(result.sources.find(({ path }) => path === "README.md")?.revision, "worktree");
+    assert.equal(result.sources.find(({ path }) => path === "PROJECT-BRIEF.md")?.revision, "untracked");
     for (const page of privatePages) {
       assert.ok(!result.preserved.includes(page));
       assert.ok(!result.status?.staleClaims.some((claim) => claim.page === page));

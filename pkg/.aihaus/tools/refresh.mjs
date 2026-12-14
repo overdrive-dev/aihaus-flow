@@ -790,10 +790,11 @@ async function discover(repository, taskTracker) {
   const warnings = [];
   const commit = git(repository, ["rev-parse", "--verify", "HEAD"], true)?.trim() || null;
   const branch = git(repository, ["branch", "--show-current"], true)?.trim() || null;
-  const tracked = new Set(gitPaths(repository, ["ls-files", "--cached", "-z"]));
-  const untracked = new Set(gitPaths(repository, ["ls-files", "--others", "--exclude-standard", "-z"]));
+  const sourcePathspec = ["--", ".", ":(top,exclude).aihaus"];
+  const tracked = new Set(gitPaths(repository, ["ls-files", "--cached", "-z", ...sourcePathspec]));
+  const untracked = new Set(gitPaths(repository, ["ls-files", "--others", "--exclude-standard", "-z", ...sourcePathspec]));
   const changed = commit
-    ? new Set(gitPaths(repository, ["diff", "HEAD", "--name-only", "-z", "--"]))
+    ? new Set(gitPaths(repository, ["diff", "HEAD", "--name-only", "-z", ...sourcePathspec]))
     : new Set();
   const all = [...new Set([...tracked, ...untracked])].sort();
   const safePaths = all.filter((relative) => !isInternal(relative) && !isSensitive(relative));
