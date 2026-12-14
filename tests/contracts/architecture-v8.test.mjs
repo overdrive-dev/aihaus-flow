@@ -422,6 +422,10 @@ test("A1 refresh never enters sensitive topic directories or reads sensitive pag
   await put(repo, sensitiveCodeDirectoryFile, "Synthetic fixture\n");
   const sensitiveEnvDirectoryFile = ".env.d/config.txt";
   await put(repo, sensitiveEnvDirectoryFile, "Synthetic fixture\n");
+  const privateEnvPages = [".env.d/README.md", ".env/README.md"];
+  const privateEnvFiles = await Promise.all(privateEnvPages.map((page) => put(repo, page, "# Synthetic fixture\n")));
+  const envTemplates = [".env.example", ".env.sample", ".env.template"];
+  await Promise.all(envTemplates.map((file) => put(repo, file, "MODE=fixture\n")));
   run("git", ["add", "-f", "--", "README.md", applicationSource, privatePages[1],
     sensitiveRootFile, sensitiveCodeDirectoryFile, sensitiveEnvDirectoryFile], repo);
   run("git", ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.test",
@@ -450,9 +454,13 @@ test("A1 refresh never enters sensitive topic directories or reads sensitive pag
     '  };',
     '}',
     'guard("readdir", new Set(' + JSON.stringify([path.join(repo, sensitiveDirectory)]) + '));',
+    'guard("readdir", new Set(' + JSON.stringify(privateEnvFiles.map((file) => path.dirname(file))) + '));',
     'const privateFiles = new Set(' + JSON.stringify(privateFiles) + ');',
     'guard("open", privateFiles);',
     'guard("readFile", privateFiles);',
+    'const privateEnvFiles = new Set(' + JSON.stringify(privateEnvFiles) + ');',
+    'guard("open", privateEnvFiles);',
+    'guard("readFile", privateEnvFiles);',
     'const spawnSync = childProcess.spawnSync;',
     'childProcess.spawnSync = (command, args, options) => {',
     '  const result = spawnSync(command, args, options);',
@@ -485,6 +493,13 @@ test("A1 refresh never enters sensitive topic directories or reads sensitive pag
     for (const page of privatePages) {
       assert.ok(!result.preserved.includes(page));
       assert.ok(!result.status?.staleClaims.some((claim) => claim.page === page));
+    }
+    for (const file of privateEnvPages) {
+      assert.deepEqual(result.skipped.find(({ path }) => path === file), { path: file, reason: "sensitive-path" });
+      assert.ok(!result.sources.some(({ path }) => path === file));
+    }
+    for (const file of envTemplates) {
+      assert.ok(result.sources.find(({ path }) => path === file)?.kinds.includes("env-template"));
     }
     if (args.includes("--status")) {
       assert.ok(result.status.staleClaims.some((claim) => claim.page === publicPage));
@@ -582,6 +597,48 @@ test("A1 refresh keeps nested historical Git paths with literal backslashes dist
     });
     assert.ok(result.sources.some(({ path }) => path === newSource));
   }
+}));
+
+test("A1 refresh tracks sources cited with literal POSIX backslashes", { skip: process.platform === "win32" }, () => withRepo(async (repo) => {
+  setup(repo);
+  const literalSource = "reports/quarter\\totals.md";
+  const nestedSource = "reports/quarter/totals.md";
+  const literalPage = ".aihaus/memory/project/knowledge.md";
+  const nestedPage = ".aihaus/memory/project/operations.md";
+  const commitArgs = ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.test",
+    "-c", "commit.gpgsign=false", "commit", "-qm"];
+  const cite = (source, reviewed) => "# Test fixture\n\n- Source: `./" + source + ":1-2` (reviewed " + reviewed + ").\n";
+  const claimsFor = (result) => result.status.staleClaims.filter(({ page }) => page === literalPage || page === nestedPage);
+
+  const literalFile = await put(repo, literalSource, "Original literal report\n");
+  run("git", ["add", "--", ":(literal)" + literalSource], repo);
+  run("git", [...commitArgs, "Review literal report"], repo);
+  const literalReview = run("git", ["rev-parse", "HEAD"], repo).stdout.trim();
+  await put(repo, literalPage, cite(literalSource, literalReview));
+  const stable = json(refresh(repo));
+
+  await put(repo, nestedSource, "Original nested report\n");
+  run("git", ["add", "--", nestedSource], repo);
+  run("git", [...commitArgs, "Review both reports"], repo);
+  const reviewed = run("git", ["rev-parse", "HEAD"], repo).stdout.trim();
+  await put(repo, literalPage, cite(literalSource, reviewed));
+  await put(repo, nestedPage, cite(nestedSource, reviewed));
+  await writeFile(literalFile, "Changed literal report\n");
+  const changed = json(refresh(repo));
+  await unlink(literalFile);
+  const missing = json(refresh(repo));
+
+  assert.deepEqual({
+    stable: claimsFor(stable),
+    stableProvenance: stable.memory.targets.find(({ path }) => path === literalPage)?.hasProvenance,
+    changed: claimsFor(changed),
+    missing: claimsFor(missing),
+  }, {
+    stable: [],
+    stableProvenance: true,
+    changed: [{ page: literalPage, source: literalSource, reviewed, reason: "source-changed-since-review" }],
+    missing: [{ page: literalPage, source: literalSource, reviewed, reason: "source-missing" }],
+  });
 }));
 
 test("A1 refresh keeps reviewed Git queries bounded with a large historical root", () => withRepo(async (repo) => {

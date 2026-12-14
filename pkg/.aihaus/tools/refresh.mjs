@@ -258,28 +258,27 @@ function isInternal(relative) {
     .some((segment) => ignoredSegments.has(segment));
 }
 
-function isSensitive(relative) {
-  const lower = normalize(relative).toLowerCase();
-  const segments = lower.split("/");
-  const base = segments.at(-1) ?? "";
-  const ext = path.posix.extname(base);
+function isSensitiveSegment(segment, directory) {
   const alwaysSensitiveToken = /(^|[-_.])(secret|secrets|credential|credentials|private[-_]?keys?)([-_.]|$)/;
   const dataSensitiveToken = /(^|[-_.])(secret|secrets|credential|credentials|password|passwords|token|tokens|private[-_]?keys?|test[-_]?users?)([-_.]|$)/;
-  if (
-    segments.slice(0, -1).some((segment) => sensitiveSegments.has(segment) || dataSensitiveToken.test(segment))
-  ) {
+  if (sensitiveSegments.has(segment)) return true;
+  if ((segment === ".env" || segment.startsWith(".env.")) && !/^\.env\.(?:example|sample|template)$/.test(segment)) {
     return true;
   }
-  if ((base === ".env" || base.startsWith(".env.")) && !/^\.env\.(?:example|sample|template)$/.test(base)) {
+  if ([".npmrc", ".pypirc", ".netrc", "_netrc", "kubeconfig", "auth.json"].includes(segment)) {
     return true;
   }
-  if ([".npmrc", ".pypirc", ".netrc", "_netrc", "kubeconfig", "auth.json"].includes(base)) {
-    return true;
-  }
-  if (/\.(pem|key|p8|p12|pfx|jks|keystore|tfvars)$/.test(base)) return true;
-  if (/^terraform\.tfstate(?:\.|$)/.test(base)) return true;
-  if (/(?:play[-_]?store[-_]?key|service[-_]?account).*\.json$/.test(base)) return true;
-  return codeExtensions.has(ext) ? alwaysSensitiveToken.test(base) : dataSensitiveToken.test(base);
+  if (/\.(pem|key|p8|p12|pfx|jks|keystore|tfvars)$/.test(segment)) return true;
+  if (/^terraform\.tfstate(?:\.|$)/.test(segment)) return true;
+  if (/(?:play[-_]?store[-_]?key|service[-_]?account).*\.json$/.test(segment)) return true;
+  const ext = path.posix.extname(segment);
+  return !directory && codeExtensions.has(ext) ? alwaysSensitiveToken.test(segment) : dataSensitiveToken.test(segment);
+}
+
+function isSensitive(relative) {
+  const segments = normalize(relative).toLowerCase().split("/");
+  return segments.slice(0, -1).some((segment) => isSensitiveSegment(segment, true)) ||
+    isSensitiveSegment(segments.at(-1) ?? "", false);
 }
 
 function stripAihausManagedBlock(text) {
@@ -555,23 +554,31 @@ function memoryGapsFor(packet) {
 
 // shortcut: bare legacy paths are tokenized and checked against Git/discovery;
 // use backticks for paths containing spaces, one source per hash citation.
-const pathTokenPattern = /[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)*/g;
+const pathTokenPattern = /[A-Za-z0-9_.-]+(?:[\\/][A-Za-z0-9_.-]+)*/g;
 const provenanceKeywordPattern = /\b(?:review(?:ed|s)?|verified|(?<!\breverted\s+)(?:at\s+)?commit)\b/gi;
 const commitTokenPattern = /\b[0-9a-f]{7,40}\b/gi;
 const blockSplitPattern = /\n\s*\n|\n(?=\s*(?:[-*+]|\d+\.)\s)/;
 
-function citedPaths(text) {
+function cleanCitedToken(token) {
+  return token.replace(/^\.\//, "").replace(/:\d+(?:-\d+)?$/, "").replace(/\.+$/, "");
+}
+
+function resolveCitedPath(token, knownPaths = null) {
+  const raw = cleanCitedToken(token);
+  return knownPaths?.has(raw) ? raw : normalize(raw);
+}
+
+function isSafeCitedPath(token) {
+  const normalized = normalize(token);
+  return Boolean(token) && !token.includes("*") && !token.includes("?") &&
+    !path.isAbsolute(token) && !path.win32.isAbsolute(normalized) && !normalized.split("/").includes("..");
+}
+
+function citedPaths(text, knownPaths = null) {
   return [...new Set([
     ...[...text.matchAll(/`([^`\n]+)`/g)].map((match) => match[1]),
     ...(text.replace(/`[^`\n]+`/g, " ").match(pathTokenPattern) ?? []),
-  ].map((token) => normalize(token).replace(/:\d+(?:-\d+)?$/, "").replace(/\.+$/, ""))
-    .filter((token) =>
-      token &&
-      !token.includes("*") &&
-      !token.includes("?") &&
-      !path.posix.isAbsolute(token) &&
-      !token.split("/").includes("..")
-    ))];
+  ].map((token) => resolveCitedPath(token, knownPaths)).filter(isSafeCitedPath))];
 }
 
 function extractProvenanceTokens(text) {
@@ -592,8 +599,9 @@ function extractProvenanceTokens(text) {
 }
 
 function hasSourceProvenance(text, sources) {
-  return (extractProvenanceTokens(text).length > 0 || /\bsha256:\s*[0-9a-f]{64}\b/i.test(text)) &&
-    citedPaths(text).some((source) => sources.some((candidate) => candidate.path === source));
+  if (extractProvenanceTokens(text).length === 0 && !/\bsha256:\s*[0-9a-f]{64}\b/i.test(text)) return false;
+  const knownPaths = new Set(sources.map((candidate) => candidate.path));
+  return citedPaths(text, knownPaths).some((source) => knownPaths.has(source));
 }
 
 function primeCommitCache(repository, tokens, cache) {
@@ -616,17 +624,9 @@ function citedCommits(repository, text, cache) {
 
 function blockDeclaredSources(block, knownPaths) {
   const declared = [...block.matchAll(/\bsource:\s*(?:`([^`]+)`|([^\s(),;]+))/gi)]
-    .map((match) => normalize(match[1] ?? match[2]).replace(/:\d+(?:-\d+)?$/, "").replace(/\.+$/, ""));
-  return [...new Set([...citedPaths(block).filter((source) => knownPaths.has(source)), ...declared])]
-    .filter((source) =>
-      source &&
-      !source.includes("*") &&
-      !source.includes("?") &&
-      !isInternal(source) &&
-      !isSensitive(source) &&
-      !source.split("/").includes("..") &&
-      !path.isAbsolute(source)
-    );
+    .map((match) => resolveCitedPath(match[1] ?? match[2], knownPaths)).filter(isSafeCitedPath);
+  return [...new Set([...citedPaths(block, knownPaths).filter((source) => knownPaths.has(source)), ...declared])]
+    .filter((source) => !isInternal(source) && !isSensitive(source));
 }
 
 async function topicMemoryFiles(repository, canonicalPaths, warnings) {
@@ -738,6 +738,11 @@ function reviewedPaths(repository, reviewed) {
   return paths;
 }
 
+async function sourceExists(repository, relative) {
+  if (process.platform === "win32" && relative.includes("\\")) return false;
+  return exists(path.join(repository, ...relative.split("/")));
+}
+
 async function staleClaimsFor(repository, packet, topicFiles) {
   const claims = [];
   const commitCache = new Map();
@@ -782,7 +787,7 @@ async function staleClaimsFor(repository, packet, topicFiles) {
         !/^\s*(?:[-*+]|\d+\.)\s/.test(block) &&
         blockDeclaredSources(block, knownPaths).length === 0 &&
         !/\bsource:\s*\S/i.test(block) &&
-        !citedPaths(block).some((token) => isSensitive(token) || isInternal(token)) &&
+        !citedPaths(block, knownPaths).some((token) => isSensitive(token) || isInternal(token)) &&
         ![...block.matchAll(/`([^`\n]+)`/g)].some(([, token]) => !/^[0-9a-f]{7,40}$/i.test(token.trim()))
       ) {
         for (const commit of citedCommits(repository, block, commitCache)) pageLevelCommits.add(commit);
@@ -806,7 +811,7 @@ async function staleClaimsFor(repository, packet, topicFiles) {
           if (hashes.length !== 1 || sources.length !== 1) {
             report(source, "ambiguous-review-provenance");
           } else if (currentSources.get(source)?.sha256 !== hashes[0]) {
-            report(source, await exists(path.join(repository, source)) ? "source-changed-since-review" : "source-missing");
+            report(source, await sourceExists(repository, source) ? "source-changed-since-review" : "source-missing");
           }
           continue;
         }
@@ -820,7 +825,7 @@ async function staleClaimsFor(repository, packet, topicFiles) {
             if (!ambiguous) report(source, "source-not-at-review", reviewed);
           }
           else if (review.changed.has(source)) {
-            report(source, await exists(path.join(repository, source)) ? "source-changed-since-review" : "source-missing", reviewed);
+            report(source, await sourceExists(repository, source) ? "source-changed-since-review" : "source-missing", reviewed);
           }
         }
         if (ambiguous) report(source, "ambiguous-review-provenance");
