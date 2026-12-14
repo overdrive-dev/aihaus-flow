@@ -190,8 +190,9 @@ rely on summaries and `tools/scope-check.mjs`.
 Resolve the active task queue in this order:
 
 1. Project-owned `.aihaus/config.json` with `task_tracker` or the alias
-   `gestor_tarefas`. Use `{"mode":"native"}` for the file kanban or
-   `{"mode":"external","provider":"linear"}` for an external queue. Provider IDs
+   `gestor_tarefas`. Use `{ "task_tracker": { "mode": "native" } }` for the file
+   kanban or `{ "task_tracker": { "mode": "external", "provider": "linear" } }`
+   for an external queue. Provider IDs
    match `/^[a-z0-9][a-z0-9._-]{0,63}$/i`; native accepts an omitted or null
    provider. Both keys may be present if they resolve to the same values.
 2. An active `Task authority: external` marker in `memory/project/decisions.md`
@@ -199,7 +200,8 @@ Resolve the active task queue in this order:
    the provider is null because the marker has no structured provider field.
 3. Native file kanban under `.aihaus/memory/kanban/`.
 
-A malformed config fails with exit code 2. Setup preserves the project config
+A malformed config or duplicate key in any config object fails with exit
+code 2. Setup preserves the project config
 and never seeds one. Setup and refresh expose `taskTracker` with mode, provider
 and source. External mode deactivates `tools/task.mjs` write commands. Setup
 skips seeding and requiring kanban directories and its README. `task.mjs list`
@@ -207,9 +209,11 @@ reports existing Markdown tasks as read-only history in external mode.
 Record the authoritative external task location, acceptance criteria, status
 writer, business-rule questions and evidence in an accepted project decision.
 
-The designated writer can append a delivery receipt in
-`.aihaus/history/deliveries.jsonl` using `tools/history.mjs` in either mode.
-See `evidence.md` for fields and verification.
+Completion requires one append-only receipt per delivery in
+`.aihaus/history/deliveries.jsonl`, in either tracker mode. The designated
+writer runs `node .aihaus/tools/history.mjs append` with the task ID, summary,
+SHA, evidence summary and rollback. Setup leaves the file absent until the
+first append. See `evidence.md` for fields and verification.
 
 The orchestrator or a designated intake worktree is the single writer for task
 ingestion, status transitions, and shared memory promotion. Implementers own

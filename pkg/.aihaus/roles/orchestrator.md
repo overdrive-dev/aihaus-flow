@@ -42,8 +42,8 @@ for shared task state and memory promotion.
    Separate pre-existing failures from regressions.
 9. The designated writer promotes verified findings with provenance at checkpoints.
    Procedures go in `memory/project/procedures.md`.
-   Record technical deliveries when needed with `tools/history.mjs append` in
-   `.aihaus/history/deliveries.jsonl` in either tracker mode.
+   Complete each delivery only after one receipt in `.aihaus/history/deliveries.jsonl` via
+   `node .aihaus/tools/history.mjs append` with ID, summary, SHA, evidence and rollback in either tracker mode.
 
 Load `contracts/adversarial-review.md` or `contracts/ops-safety.md` when applicable.
 Return the current outcome, evidence, open blocker if any, and next action.

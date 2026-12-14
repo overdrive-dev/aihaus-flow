@@ -176,7 +176,7 @@ installed entry points are:
 | `.aihaus/memory/project/` | Project rules, decisions, knowledge, and procedures | Project-owned and preserved |
 | `.aihaus/memory/kanban/` | Native task queue or historical records in external mode | Project-owned and preserved |
 | `.aihaus/config.json` | Optional task tracker (`task_tracker` or `gestor_tarefas`) | Project-owned and preserved |
-| `.aihaus/history/deliveries.jsonl` | Optional append-only technical delivery history | Project-owned and preserved |
+| `.aihaus/history/deliveries.jsonl` | Append-only receipts required for completed deliveries | Created on first append and preserved by setup |
 | `AGENTS.md` | Shared router that Codex and Claude Code both read | Only the bounded aihaus block is managed |
 | `CLAUDE.md` | Only when the repository also has a `CLAUDE.md` with your own text, a `.claude/CLAUDE.md`, or a `CLAUDE.local.md`: Claude then reads those instead of `AGENTS.md`, so an `@AGENTS.md` import is added | Only the bounded aihaus block is managed; a `CLAUDE.md` holding only that block is removed when no longer needed |
 | `.claude/skills/aih-refresh/SKILL.md`, `.agents/skills/aih-refresh/SKILL.md` | Thin host-native wrappers around the portable bootstrap | Refreshed only when the aihaus ownership marker is present; otherwise preserved and reported as a conflict |

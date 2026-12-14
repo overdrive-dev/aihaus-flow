@@ -1,4 +1,5 @@
-import { lstat, realpath } from "node:fs/promises";
+import { constants } from "node:fs";
+import { lstat, open, realpath } from "node:fs/promises";
 import path from "node:path";
 
 async function exists(target) {
@@ -56,7 +57,12 @@ export async function assertPathWithin({ root, candidate, allowRoot = false }) {
   return { root: resolvedRoot, candidate: resolvedCandidate };
 }
 
-export async function assertRegularFileWithin({ root, candidate }) {
+function assertRegularFile(info, label, rejectHardLinks) {
+  if (!info.isFile()) throw new Error("expected a regular file: " + label);
+  if (rejectHardLinks && info.nlink !== 1) throw new Error("refusing hard-linked file: " + label);
+}
+
+async function inspectPathWithin({ root, candidate, directory, rejectHardLinks }) {
   const relative = path.relative(root, candidate);
   const parts = relative.split(path.sep);
   if (!relative || parts[0] === ".." || path.isAbsolute(relative)) {
@@ -74,9 +80,8 @@ export async function assertRegularFileWithin({ root, candidate }) {
     if (!info) break;
     const label = path.relative(root, current);
     if (info.isSymbolicLink()) throw new Error("refusing symbolic link: " + label);
-    if (index === parts.length - 1) {
-      if (!info.isFile()) throw new Error("expected a regular file: " + label);
-      if (info.nlink !== 1) throw new Error("refusing hard-linked file: " + label);
+    if (!directory && index === parts.length - 1) {
+      assertRegularFile(info, label, rejectHardLinks);
     } else if (!info.isDirectory()) {
       throw new Error("expected a directory: " + label);
     }
@@ -84,4 +89,46 @@ export async function assertRegularFileWithin({ root, candidate }) {
 
   await assertPathWithin({ root, candidate });
   return info;
+}
+
+export function assertRegularFileWithin({ root, candidate, rejectHardLinks = true }) {
+  return inspectPathWithin({ root, candidate, directory: false, rejectHardLinks });
+}
+
+export function assertDirectoryWithin({ root, candidate }) {
+  return inspectPathWithin({ root, candidate, directory: true });
+}
+
+export async function readSafeFile(root, candidate, { maxBytes = Infinity, rejectHardLinks = true } = {}) {
+  const checked = await assertRegularFileWithin({ root, candidate, rejectHardLinks });
+  if (!checked) return null;
+  const label = path.relative(root, candidate);
+  const changed = () => new Error("file changed while opening or reading: " + label);
+  const flags = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
+  const handle = await open(candidate, flags);
+  try {
+    const info = await handle.stat();
+    assertRegularFile(info, label, rejectHardLinks);
+    // Recheck the path after opening, including on systems without O_NOFOLLOW.
+    const current = await assertRegularFileWithin({ root, candidate, rejectHardLinks });
+    if (!current || [checked, current].some((entry) => entry.dev !== info.dev || entry.ino !== info.ino)) {
+      throw changed();
+    }
+    if (info.size > maxBytes) throw new Error("file exceeds " + maxBytes + " bytes: " + label);
+    if (maxBytes === Infinity) return { bytes: await handle.readFile(), info };
+
+    // A file can grow after stat. Keep the read bounded even in that case.
+    const bytes = Buffer.alloc(info.size);
+    let offset = 0;
+    while (offset < bytes.length) {
+      const { bytesRead } = await handle.read(bytes, offset, bytes.length - offset, offset);
+      if (bytesRead === 0) throw changed();
+      offset += bytesRead;
+    }
+    const extra = await handle.read(Buffer.alloc(1), 0, 1, offset);
+    if (extra.bytesRead > 0) throw changed();
+    return { bytes, info };
+  } finally {
+    await handle.close();
+  }
 }

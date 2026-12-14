@@ -467,7 +467,13 @@ async function memoryTargets(repository, sources, warnings) {
     let currentDigest = null;
     let hasContent = false;
     let hasProvenance = false;
-    if (await exists(file)) {
+    const info = await lstat(file).catch((error) => {
+      if (error.code === "ENOENT") return null;
+      throw error;
+    });
+    if (info?.nlink > 1) {
+      warnings.push("canonical memory target is hard-linked and was not read: " + relative);
+    } else if (info) {
       const content = await readFile(file);
       currentDigest = digest(content);
       const text = markdownText(content);
@@ -638,7 +644,7 @@ async function topicMemoryPages(repository, sources, canonicalPaths) {
     if (info.isFile()) {
       if (!name.toLowerCase().endsWith(".md") || name.toLowerCase() === "readme.md") continue;
       const relative = `.aihaus/memory/project/${name}`;
-      if (!canonicalPaths.has(relative)) files.push({ relative, file: candidate, size: info.size });
+      if (info.nlink === 1 && !canonicalPaths.has(relative)) files.push({ relative, file: candidate, size: info.size });
     } else if (info.isDirectory()) {
       const subEntries = (await readdir(candidate)).sort((left, right) => left.localeCompare(right));
       for (const subName of subEntries) {
@@ -648,7 +654,7 @@ async function topicMemoryPages(repository, sources, canonicalPaths) {
           if (error.code === "ENOENT") return null;
           throw error;
         });
-        if (!subInfo || !subInfo.isFile() || subInfo.isSymbolicLink()) continue;
+        if (!subInfo || !subInfo.isFile() || subInfo.isSymbolicLink() || subInfo.nlink !== 1) continue;
         await assertPathWithin({ root: repository, candidate: subCandidate });
         const relative = `.aihaus/memory/project/${name}/${subName}`;
         if (!canonicalPaths.has(relative)) files.push({ relative, file: subCandidate, size: subInfo.size });
@@ -684,6 +690,8 @@ async function staleClaimsFor(repository, packet) {
     if (target.status !== "existing") continue;
     const file = path.join(repository, ...target.path.split("/"));
     await assertPathWithin({ root: repository, candidate: file });
+    const info = await lstat(file);
+    if (!info.isFile() || info.nlink !== 1) continue;
     const text = markdownText(await readFile(file));
     allTokens.push(...extractProvenanceTokens(text));
     pages.push({ target, text });
@@ -815,6 +823,7 @@ async function discover(repository, taskTracker) {
       }
       if (info.isSymbolicLink()) return { excluded: { path: relative, reason: "symbolic-link" } };
       if (!info.isFile()) return null;
+      if (info.nlink !== 1) return { excluded: { path: relative, reason: "hard-linked-file" } };
       let sha256 = null;
       let text = null;
       let warning = null;

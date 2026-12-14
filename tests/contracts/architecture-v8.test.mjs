@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile, spawnSync } from "node:child_process";
-import { lstat, link, mkdir, mkdtemp, readdir, readFile, rm, rmdir, symlink, writeFile } from "node:fs/promises";
+import { lstat, link, mkdir, mkdtemp, readdir, readFile, rename, rm, rmdir, symlink, truncate, unlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -35,7 +35,7 @@ async function withRepo(callback) {
     await callback(repo, sandbox);
   } finally {
     await assertPathWithin({ root: os.tmpdir(), candidate: sandbox });
-    await rm(sandbox, { recursive: true, force: true });
+    await rm(sandbox, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 });
   }
 }
 
@@ -186,6 +186,137 @@ test("A1 invalid config fails setup preflight, task and refresh without a fallba
   await missing(repo, ".aihaus/state/bootstrap");
 }));
 
+test("A1 duplicate config keys fail before setup, task listing, or refresh", () => withRepo(async (repo) => {
+  setup(repo);
+  const duplicateCases = [
+    ['{"task_tracker":{"mode":"external","provider":"linear"},"task_tracker":{"mode":"native"}}', /duplicate JSON key task_tracker/],
+    ['{"gestor_tarefas":{"mode":"external","provider":"jira"},"gestor_tarefas":{"mode":"native"}}', /duplicate JSON key gestor_tarefas/],
+    ['{"task_tracker":{"mode":"external","mode":"native"}}', /duplicate JSON key mode/],
+    [String.raw`{"task_tracker":{"mode":"native","mo\u0064e":"native"}}`, /duplicate JSON key mode/],
+    ['{"nested":[{"value":1,"value":2}],"task_tracker":{"mode":"native"}}', /duplicate JSON key at character/],
+  ];
+  for (const [config, diagnostic] of duplicateCases) {
+    await put(repo, configFile, config);
+    for (const result of [setup(repo, [], 2), tool(repo, "task", ["list"], 2), refresh(repo, ["--status"], 2)]) {
+      assert.match(JSON.parse(result.stderr).error, diagnostic);
+    }
+    assert.equal(await readFile(path.join(repo, configFile), "utf8"), config);
+  }
+  await put(repo, configFile, JSON.stringify({
+    task_tracker: { mode: "native" },
+    metadata: [{ value: '{ "mode": "other" }' }, { value: "mode" }],
+  }));
+  assert.deepEqual(json(setup(repo)).taskTracker, { ...native, source: configFile });
+}));
+
+test("A1 config and legacy decision reads enforce byte limits and reject hard links", () => withRepo(async (repo, sandbox) => {
+  setup(repo);
+  const config = await put(repo, configFile, Buffer.alloc(256 * 1024 + 1, 0x20));
+  assert.match(setup(repo, ["--check"], 2).stderr, /file exceeds 262144 bytes:.*config\.json/);
+  assert.match(tool(repo, "task", ["list"], 2).stderr, /file exceeds 262144 bytes/);
+  await rm(config);
+  const decisionPath = await put(repo, decisions, Buffer.alloc(1024 * 1024 + 1, 0x20));
+  assert.match(refresh(repo, ["--status"], 2).stderr, /file exceeds 1048576 bytes:.*decisions\.md/);
+  await rm(decisionPath);
+  const file = await put(sandbox, "decision.md", "# Decisions\nNo tracker declaration.\n");
+  await link(file, decisionPath);
+  assert.match(setup(repo, [], 2).stderr, /hard-linked file:.*decisions\.md/);
+  await rm(decisionPath);
+  const procedurePath = path.join(repo, procedures);
+  await rm(procedurePath);
+  await link(file, procedurePath);
+  assert.match(tool(repo, "task", ["list"], 2).stderr, /hard-linked file:.*procedures\.md/);
+}));
+
+test("A1 setup refuses hard-linked entries inside a managed directory", () => withRepo(async (repo, sandbox) => {
+  setup(repo);
+  const roleFile = path.join(repo, ".aihaus/roles/implementer.md");
+  const external = await put(sandbox, "role.md", "# External role\n");
+  await rm(roleFile);
+  await link(external, roleFile);
+  for (const args of [[], ["--check"], ["--force"]]) {
+    assert.match(setup(repo, args, 2).stderr, /hard-linked managed file:.*implementer\.md/);
+    assert.equal(await readFile(roleFile, "utf8"), "# External role\n");
+  }
+  assert.deepEqual(await readFile(external), await readFile(roleFile));
+}));
+
+test("A1 refresh excludes hard-linked source and canonical memory content", () => withRepo(async (repo, sandbox) => {
+  setup(repo);
+  const source = await put(sandbox, "outside.md", "# Fixture content\n");
+  await link(source, path.join(repo, "README.md"));
+  const memory = path.join(repo, ".aihaus/memory/project/knowledge.md");
+  await rm(memory);
+  await link(source, memory);
+  const result = json(refresh(repo));
+  assert.equal(result.sources.some(({ path: relative }) => relative === "README.md"), false);
+  assert.ok(result.skipped.some(({ path: relative, reason }) => relative === "README.md" && reason === "hard-linked-file"));
+  assert.ok(result.warnings.some((warning) => warning.includes("hard-linked") && warning.endsWith("/knowledge.md")));
+  const target = result.memory.targets.find(({ path: relative }) => relative.endsWith("/knowledge.md"));
+  assert.equal(target.sha256, null);
+  assert.equal(target.hasContent, false);
+}));
+
+test("A1 kanban rejects redirected board and status directories, including internal links", () => withRepo(async (repo) => {
+  setup(repo);
+  const boardPath = path.join(repo, board);
+  const originalBoard = path.join(repo, ".aihaus/memory/old-board");
+  const kind = process.platform === "win32" ? "junction" : "dir";
+  await rename(boardPath, originalBoard);
+  await symlink(originalBoard, boardPath, kind);
+  assert.match(tool(repo, "task", ["list"], 2).stderr, /symbolic link:.*kanban/);
+  const externalConfig = await put(repo, configFile, '{"task_tracker":{"mode":"external","provider":"jira"}}');
+  assert.match(tool(repo, "task", ["list"], 2).stderr, /symbolic link:.*kanban/);
+  await rm(externalConfig);
+  await unlink(boardPath);
+  await rename(originalBoard, boardPath);
+
+  const statusPath = path.join(boardPath, "done");
+  const realStatus = path.join(boardPath, "old-status");
+  await rename(statusPath, realStatus);
+  await symlink(realStatus, statusPath, kind);
+  assert.match(tool(repo, "task", ["list"], 2).stderr, /symbolic link:.*done/);
+  assert.match(tool(repo, "task", ["log", "--title", "Scoped log", "--text", "checked"], 2).stderr, /symbolic link:.*done/);
+  assert.match(tool(repo, "task", ["create", "--title", "Scoped task", "--room", "feature"], 2).stderr, /symbolic link:.*done/);
+  assert.deepEqual(await readdir(realStatus), []);
+}));
+
+test("A1 task room is a simple identifier and has a regular context file", () => withRepo(async (repo) => {
+  setup(repo);
+  await put(repo, ".aihaus/other/CONTEXT.md", "# Extra fixture\n");
+  for (const room of ["../other", "feature/../bugfix", "feature\\..\\bugfix"]) {
+    assert.match(tool(repo, "task", ["create", "--title", "Fixture task", "--room", room], 2).stderr, /unknown room/);
+  }
+  const kind = process.platform === "win32" ? "junction" : "dir";
+  await symlink(path.join(repo, ".aihaus/other"), path.join(repo, ".aihaus/rooms/alias"), kind);
+  assert.match(tool(repo, "task", ["create", "--title", "Fixture task", "--room", "alias"], 2).stderr, /symbolic link:.*alias/);
+  if (process.platform !== "win32") {
+    await mkdir(path.join(repo, ".aihaus/rooms/linked"));
+    await symlink(path.join(repo, ".aihaus/other/CONTEXT.md"), path.join(repo, ".aihaus/rooms/linked/CONTEXT.md"), "file");
+    assert.match(tool(repo, "task", ["create", "--title", "Fixture task", "--room", "linked"], 2).stderr, /symbolic link:.*CONTEXT\.md/);
+  }
+  assert.deepEqual(json(tool(repo, "task", ["list"])), { ok: true, tasks: [] });
+}));
+
+test("A1 task list and move reject linked cards while question and answer replace only the named card", () => withRepo(async (repo, sandbox) => {
+  setup(repo);
+  const created = json(tool(repo, "task", ["create", "--title", "Fixture task", "--room", "feature"]));
+  const card = path.join(repo, created.file);
+  const linked = path.join(sandbox, "card.md");
+  await link(card, linked);
+  const original = await readFile(linked);
+  assert.match(tool(repo, "task", ["list"], 2).stderr, /hard-linked file/);
+  assert.match(tool(repo, "task", ["move", created.id, "todo"], 2).stderr, /hard-linked file/);
+  const asked = json(tool(repo, "task", ["question", created.id, "--text", "Fixture question?"]));
+  assert.deepEqual(await readFile(linked), original);
+  const linkedQuestion = path.join(sandbox, "question.md");
+  await link(card, linkedQuestion);
+  const originalQuestion = await readFile(linkedQuestion);
+  tool(repo, "task", ["answer", created.id, "--question", asked.question, "--text", "Yes", "--draft-rule", "Fixture rule."]);
+  assert.deepEqual(await readFile(linkedQuestion), originalQuestion);
+  assert.match(await readFile(card, "utf8"), /Draft rule: Fixture rule\./);
+}));
+
 const appendArgs = (taskId, extra = []) => [
   "append", "--task-id", taskId, "--summary", "Delivered feature", "--sha", "aBc1234",
   "--evidence", "node --test (exit 0)", "--rollback", "Revert aBc1234", ...extra,
@@ -302,19 +433,86 @@ test("A1/A2 refuse links and escaped input while preserving other files", () => 
   assert.deepEqual(await readdir(path.dirname(outside)), ["config.json"]);
 }));
 
-test("A2 concurrent append serializes writers and separates a last line without a newline", () => withRepo(async (repo) => {
+test("A2 append validates the existing UTF-8 log and leaves prior bytes intact on failure", () => withRepo(async (repo) => {
+  setup(repo);
+  const record = json(tool(repo, "history", appendArgs("TASK-1")));
+  const prefix = Buffer.from(JSON.stringify(record) + "\r\n");
+  for (const badLine of [Buffer.from("{ broken\n"), Buffer.from([0xff, 0x0a]), Buffer.from("{}\n")]) {
+    const original = Buffer.concat([prefix, badLine]);
+    const file = await put(repo, historyFile, original);
+    const result = tool(repo, "history", appendArgs("TASK-2"), 2);
+    assert.match(JSON.parse(result.stderr).error, /line 2: (invalid JSON|invalid UTF-8|schema must be)/);
+    assert.deepEqual(await readFile(file), original);
+    assert.deepEqual(await readdir(path.dirname(file)), ["deliveries.jsonl"]);
+  }
+}));
+
+test("A2 limits history in bytes and enforces the strict receipt schema", () => withRepo(async (repo) => {
+  setup(repo);
+  const record = json(tool(repo, "history", appendArgs("TASK-1")));
+  const cases = [
+    [{ task_id: "x".repeat(129) }, /task_id.*128/],
+    [{ summary: "x".repeat(2001) }, /summary.*2000/],
+    [{ evidence: "check\u0007passed" }, /evidence.*control or bidirectional/],
+    [{ rollback: "review\u0080again" }, /rollback.*control or bidirectional/],
+    [{ summary: "label\u202evalue" }, /summary.*control or bidirectional/],
+    [{ task_id: "ID\u2067" }, /task_id.*control or bidirectional/],
+    [{ tracker_mode: "external", provider: "jira\u200f" }, /provider/],
+    [{ extra: "unrecognized" }, /unknown field/],
+  ];
+  for (const [change, diagnostic] of cases) {
+    await put(repo, "import.jsonl", JSON.stringify({ ...record, ...change }) + "\n");
+    const outcome = json(tool(repo, "history", ["validate", "--file", "import.jsonl"], 2));
+    assert.match(outcome.errors[0], diagnostic);
+  }
+  for (const [args, diagnostic] of [
+    [appendArgs("TASK\u061c"), /task_id/],
+    [appendArgs("TASK-2", ["--rollback", "bad\u001fvalue"]), /rollback/],
+    [appendArgs("TASK-2", ["--evidence", "x".repeat(2001)]), /evidence.*2000/],
+    [appendArgs("TASK-2", ["--tracker-mode", "external", "--provider", "jira\u200e"]), /provider/],
+  ]) {
+    assert.match(tool(repo, "history", args, 2).stderr, diagnostic);
+  }
+
+  await put(repo, historyFile, JSON.stringify({ ...record, extra: "unrecognized" }) + "\n");
+  assert.match(tool(repo, "history", ["list"], 2).stderr, /line 1: record contains an unknown field/);
+
+  const overlongLine = Buffer.from(" ".repeat(32 * 1024) + JSON.stringify(record) + "\n");
+  const file = await put(repo, historyFile, overlongLine);
+  assert.match(json(tool(repo, "history", ["validate"], 2)).errors[0], /line 1: line exceeds 32768 bytes/);
+  assert.match(tool(repo, "history", appendArgs("TASK-2"), 2).stderr, /line 1: line exceeds 32768 bytes/);
+  assert.deepEqual(await readFile(file), overlongLine);
+
+  await truncate(file, 16 * 1024 * 1024 + 1);
+  assert.match(tool(repo, "history", ["list"], 2).stderr, /file exceeds 16777216 bytes/);
+  assert.match(json(tool(repo, "history", ["validate"], 2)).errors[0], /file exceeds 16777216 bytes/);
+  assert.match(tool(repo, "history", appendArgs("TASK-2"), 2).stderr, /file exceeds 16777216 bytes/);
+  assert.equal((await lstat(file)).size, 16 * 1024 * 1024 + 1);
+}));
+
+test("A2 concurrent append preserves 60 of 60 receipts across 20 rounds of three writers", () => withRepo(async (repo) => {
   setup(repo);
   const first = json(tool(repo, "history", appendArgs("TASK-1")));
   const original = Buffer.from(JSON.stringify(first));
   const history = await put(repo, historyFile, original);
   const script = path.join(repo, ".aihaus/tools/history.mjs");
-  await Promise.all(["TASK-2", "TASK-3", "TASK-4"].map((id) => exec(process.execPath, [script, ...appendArgs(id)], { cwd: repo })));
+  const ids = [];
+  for (let round = 1; round <= 20; round++) {
+    const batch = ["A", "B", "C"].map((suffix) => "TASK-" + round + suffix);
+    ids.push(...batch);
+    const outcomes = await Promise.allSettled(batch.map((id) => exec(process.execPath, [script, ...appendArgs(id)], { cwd: repo })));
+    for (const [index, result] of outcomes.entries()) {
+      assert.equal(result.status, "fulfilled", batch[index] + ": " + (result.reason?.stderr || result.reason?.message || ""));
+      assert.equal(JSON.parse(result.value.stdout).task_id, batch[index]);
+    }
+  }
   const bytes = await readFile(history);
   assert.deepEqual(bytes.subarray(0, original.length), original);
   assert.equal(bytes[original.length], 0x0a);
   const listed = json(tool(repo, "history", ["list"]));
   assert.equal(listed[0].task_id, first.task_id);
-  assert.deepEqual(listed.map((record) => record.task_id).sort(), ["TASK-1", "TASK-2", "TASK-3", "TASK-4"]);
+  assert.deepEqual(listed.map((record) => record.task_id).sort(), [first.task_id, ...ids].sort());
+  assert.deepEqual(json(tool(repo, "history", ["validate"])), { ok: true, count: 61, errors: [] });
   assert.deepEqual(await readdir(path.dirname(history)), ["deliveries.jsonl"]);
 }));
 
@@ -327,6 +525,21 @@ function section(text, name) {
   assert.notEqual(start, -1, name);
   return text.slice(start + 3).split(/^## /m)[0];
 }
+
+test("A2 completion requires a receipt and rollback prepares task authority before installation", async () => {
+  for (const relative of [".aihaus/contracts/harness.md", ".aihaus/contracts/evidence.md", ".aihaus/roles/orchestrator.md"]) {
+    const text = (await packageText(relative)).replace(/\s+/g, " ");
+    assert.match(text, /(?:Completion requires one append-only receipt per delivery|Every completed delivery requires one receipt|Complete each delivery only after one receipt)/, relative);
+    assert.match(text, /\.aihaus\/history\/deliveries\.jsonl/, relative);
+    assert.match(text, /node \.aihaus\/tools\/history\.mjs append/, relative);
+  }
+  const notes = (await readFile(path.join(root, "docs/v1.19.0-compatibility.md"), "utf8")).replace(/\r\n/g, "\n");
+  const rollback = section(notes, "Roll back");
+  assert.match(rollback, /1\.[\s\S]*Task authority: external[\s\S]*before\s+running the v1\.18\.0 installer[\s\S]*2\. Run the previous pinned installer/);
+  assert.match(rollback, /v1\.18\.0 still\s+seeds \x60memory\/kanban\/README\.md\x60/);
+  assert.match(rollback, /v1\.17\.x does not\s+recognize \x60Task authority: external\x60/);
+  assert.match(rollback, /3\. Run the restored[\s\S]*before resuming task\s+writes[\s\S]*4\. Confirm that[\s\S]*\.aihaus\/history\/deliveries\.jsonl/);
+});
 
 test("A3 contract routes product and owner blockers before worktree creation and pauses affected execution only", async () => {
   const harness = (await packageText(".aihaus/contracts/harness.md")).replace(/\r\n/g, "\n");

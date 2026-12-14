@@ -133,6 +133,9 @@ async function treeManifest(root, relative = "") {
       manifest.push({ path: childRelative, type: "directory" });
       manifest.push(...await treeManifest(child, childRelative));
     } else if (entry.isFile()) {
+      const info = await lstat(child);
+      if (!info.isFile()) throw new Error(`refusing non-regular entry in managed directory: ${child}`);
+      if (info.nlink !== 1) throw new Error(`refusing hard-linked managed file: ${child}`);
       manifest.push({ path: childRelative, type: "file", sha256: digest(await readFile(child)) });
     } else {
       throw new Error(`refusing non-regular entry in managed directory: ${child}`);
@@ -202,9 +205,8 @@ async function planManagedDirectory({ source, destination, root, check, force })
   if (!["missing", "directory"].includes(kind)) {
     throw new Error(`refusing non-directory managed surface: ${destination}`);
   }
-  const status = kind === "missing"
-    ? "created"
-    : !force && await directoriesEqual(source, destination) ? "unchanged" : "refreshed";
+  const same = kind === "directory" && await directoriesEqual(source, destination);
+  const status = kind === "missing" ? "created" : !force && same ? "unchanged" : "refreshed";
   if (!check && status !== "unchanged") {
     if (kind === "directory") await rm(destination, { recursive: true, force: true });
     await cp(source, destination, { recursive: true });

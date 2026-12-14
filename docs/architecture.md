@@ -118,11 +118,11 @@ native default. Native status comes from the Markdown file's folder in
 preserves any legacy file tasks and `task.mjs list` exposes them as read-only
 history.
 
-The optional `.aihaus/history/deliveries.jsonl` ledger adds one structured
-technical receipt per delivery with `history.mjs append`. Its entries capture
-the task ID, SHA, summary, evidence, rollback, timestamp and tracker context.
-It works independently of either queue. Setup preserves it with the other
-project-owned files. See the [candidate compatibility and rollback notes](v1.19.0-compatibility.md).
+Every completed delivery requires one technical receipt in
+`.aihaus/history/deliveries.jsonl` via `node .aihaus/tools/history.mjs append`.
+Its entries capture the task ID, summary, SHA, evidence, rollback, timestamp
+and tracker context. The history is independent of both queues. Setup preserves
+it with the other project-owned files and never creates an empty history. See the [candidate compatibility and rollback notes](v1.19.0-compatibility.md).
 
 A transition to done requires a valid PASS evidence document inside the
 repository that covers exactly the checked acceptance criteria and resolved

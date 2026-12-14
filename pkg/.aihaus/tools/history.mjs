@@ -2,15 +2,23 @@
 
 import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { chmod, mkdir, open, readFile, realpath, rename, rm } from "node:fs/promises";
+import { mkdir, open, realpath, rename, rm } from "node:fs/promises";
 import path from "node:path";
 import { setTimeout } from "node:timers/promises";
 import { parseArgs } from "node:util";
-import { assertRegularFileWithin } from "./path-safety.mjs";
+import { assertRegularFileWithin, readSafeFile } from "./path-safety.mjs";
 import { isTrackerProvider, resolveTaskTracker } from "./tracker-config.mjs";
 
 const schema = "aihaus.delivery-history.v1";
 const historyPath = ".aihaus/history/deliveries.jsonl";
+const MAX_HISTORY_BYTES = 16 * 1024 * 1024;
+const MAX_LINE_BYTES = 32 * 1024;
+const MAX_REPORTED_ERRORS = 20;
+const textFields = { task_id: 128, summary: 2000, evidence: 2000, rollback: 2000 };
+const allowedFields = new Set(["schema", "recorded_at", "sha", "tracker_mode", "provider", ...Object.keys(textFields)]);
+const prohibitedText = /[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]/u;
+const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+const transientWindowsErrors = new Set(["EPERM", "EACCES", "EBUSY"]);
 const usage = [
   "Usage: node .aihaus/tools/history.mjs <command> [--json]",
   "  append --task-id <id> --summary <text> --sha <sha> --evidence <text> --rollback <text>",
@@ -45,7 +53,7 @@ async function repositoryRoot() {
 }
 
 function oneLine(value) {
-  return typeof value === "string" && value.trim() !== "" && !/[\u0000\r\n\u0085\u2028\u2029]/u.test(value);
+  return typeof value === "string" && value.trim() !== "" && !prohibitedText.test(value);
 }
 
 function isTimestamp(value) {
@@ -61,8 +69,15 @@ function recordErrors(record) {
   const errors = [];
   if (record.schema !== schema) errors.push("schema must be " + schema);
   if (!isTimestamp(record.recorded_at)) errors.push("recorded_at must be an ISO-8601 timestamp");
-  for (const field of ["task_id", "summary", "evidence", "rollback"]) {
-    if (!oneLine(record[field])) errors.push(field + " must be a non-empty single line");
+  if (Object.keys(record).some((field) => !allowedFields.has(field))) {
+    errors.push("record contains an unknown field");
+  }
+  for (const [field, limit] of Object.entries(textFields)) {
+    if (!oneLine(record[field])) {
+      errors.push(field + " must be a non-empty single line without control or bidirectional characters");
+    } else if (record[field].length > limit) {
+      errors.push(field + " must contain at most " + limit + " characters");
+    }
   }
   if (typeof record.sha !== "string" || !/^[a-f0-9]{7,40}$/i.test(record.sha) || !oneLine(record.sha)) {
     errors.push("sha must contain 7 to 40 hexadecimal characters");
@@ -83,37 +98,60 @@ function historyFile(repo, relative) {
   return path.join(repo, ...relative.split(/[\\/]/));
 }
 
-async function scanHistory(repo, file, { required = false } = {}) {
+function parseHistoryLine(line, lineNumber) {
+  if (line.length > MAX_LINE_BYTES) return { error: "line exceeds " + MAX_LINE_BYTES + " bytes" };
+  if (line.length === 0) return { error: "empty JSONL line" };
+
+  let text;
+  try {
+    text = utf8.decode(line);
+    if (lineNumber === 1) text = text.replace(/^\uFEFF/, "");
+  } catch {
+    return { error: "invalid UTF-8" };
+  }
+  let record;
+  try {
+    record = JSON.parse(text);
+  } catch {
+    return { error: "invalid JSON" };
+  }
+  const problems = recordErrors(record);
+  return problems.length > 0 ? { error: problems.join("; ") } : { record };
+}
+
+function scanHistory(bytes, { collectRecords = false } = {}) {
   const records = [];
   const errors = [];
-  try {
-    const info = await assertRegularFileWithin({ root: repo, candidate: file });
-    if (!info) {
-      if (required) errors.push("history file does not exist");
-      return { records, errors, count: 0 };
+  let count = 0;
+  let errorCount = 0;
+  for (let offset = 0; offset < bytes.length;) {
+    const newline = bytes.indexOf(0x0a, offset);
+    const end = newline === -1 ? bytes.length : newline;
+    const { record, error } = parseHistoryLine(bytes.subarray(offset, end), ++count);
+    if (error) {
+      errorCount++;
+      if (errors.length < MAX_REPORTED_ERRORS) errors.push("line " + count + ": " + error);
+    } else if (collectRecords) {
+      records.push(record);
     }
-    const bytes = await readFile(file);
-    const source = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
-    const lines = source.split("\n");
-    if (lines.at(-1) === "") lines.pop();
-    for (const [index, line] of lines.entries()) {
-      let record;
-      try {
-        record = JSON.parse(line);
-      } catch {
-        errors.push("line " + (index + 1) + ": invalid JSON");
-        continue;
-      }
-      const problems = recordErrors(record);
-      if (problems.length) {
-        errors.push("line " + (index + 1) + ": " + problems.join("; "));
-      } else {
-        records.push(record);
-      }
+    offset = end + 1;
+  }
+  if (errorCount > errors.length) errors.push((errorCount - errors.length) + " more invalid lines");
+  return { records, errors, count };
+}
+
+function isTransientWindowsError(error) {
+  return process.platform === "win32" && transientWindowsErrors.has(error.code);
+}
+
+async function retryWindowsAccess(operation) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await operation();
+    } catch (error) {
+      if (!isTransientWindowsError(error) || attempt === 10) throw error;
+      await setTimeout(Math.min(10 * 2 ** attempt, 160));
     }
-    return { records, errors, count: lines.length };
-  } catch (error) {
-    return { records, errors: [error.message], count: 0 };
   }
 }
 
@@ -122,8 +160,8 @@ async function acquireLock(file) {
     try {
       return await open(file, "wx", 0o600);
     } catch (error) {
-      if (error.code !== "EEXIST") throw error;
-      if (attempt === 20) throw new Error("delivery history is locked; retry after the current append");
+      if (error.code !== "EEXIST" && !isTransientWindowsError(error)) throw error;
+      if (attempt === 80) throw new Error("delivery history is locked; retry after the current append");
       await setTimeout(50);
     }
   }
@@ -138,27 +176,45 @@ async function appendRecord(repo, file, record) {
   const lock = await acquireLock(lockFile);
   const temporary = file + "." + randomUUID() + ".tmp";
   try {
-    const info = await assertRegularFileWithin({ root: repo, candidate: file });
-    const previous = info ? await readFile(file) : Buffer.alloc(0);
+    // The lock entry reserves this path until unlink. No handle stays open for rename.
+    await lock.close();
+    const existing = await readSafeFile(repo, file, { maxBytes: MAX_HISTORY_BYTES });
+    const previous = existing?.bytes ?? Buffer.alloc(0);
+    const { errors } = scanHistory(previous);
+    if (errors.length) throw new Error(errors.join("; "));
+
+    const line = JSON.stringify(record);
+    if (Buffer.byteLength(line) > MAX_LINE_BYTES) throw new Error("new line exceeds " + MAX_LINE_BYTES + " bytes");
     const separator = previous.length && previous.at(-1) !== 0x0a ? "\n" : "";
+    const addition = Buffer.from(separator + line + "\n");
+    if (previous.length + addition.length > MAX_HISTORY_BYTES) {
+      throw new Error("delivery history would exceed " + MAX_HISTORY_BYTES + " bytes");
+    }
+
     const output = await open(temporary, "wx", 0o600);
     try {
       try {
-        await output.writeFile(Buffer.concat([previous, Buffer.from(separator + JSON.stringify(record) + "\n")]));
-        if (info) await chmod(temporary, info.mode & 0o777);
+        await output.writeFile(Buffer.concat([previous, addition]));
+        if (existing) await output.chmod(existing.info.mode & 0o777);
         await output.sync();
       } finally {
         await output.close();
       }
-      await assertRegularFileWithin({ root: repo, candidate: file });
-      await rename(temporary, file);
+      await retryWindowsAccess(async () => {
+        const current = await assertRegularFileWithin({ root: repo, candidate: file });
+        const opened = existing?.info ?? null;
+        if (Boolean(current) !== Boolean(opened) ||
+            (current && ["dev", "ino", "size", "mtimeMs"].some((field) => current[field] !== opened[field]))) {
+          throw new Error("delivery history changed during append");
+        }
+        await rename(temporary, file);
+      });
     } catch (error) {
-      await rm(temporary, { force: true });
+      await retryWindowsAccess(() => rm(temporary, { force: true }));
       throw error;
     }
   } finally {
-    await lock.close();
-    await rm(lockFile);
+    await retryWindowsAccess(() => rm(lockFile, { force: true }));
   }
 }
 
@@ -203,16 +259,20 @@ async function main() {
       await appendRecord(repo, file, result);
     } else if (command === "list") {
       const taskId = options["task-id"];
-      if (taskId !== undefined && !oneLine(taskId)) throw new Error("--task-id must be a non-empty single line");
-      const { records, errors } = await scanHistory(repo, file);
+      if (taskId !== undefined && (!oneLine(taskId) || taskId.length > textFields.task_id)) {
+        throw new Error("--task-id must be a non-empty single line of at most " + textFields.task_id + " characters without control or bidirectional characters");
+      }
+      const existing = await readSafeFile(repo, file, { maxBytes: MAX_HISTORY_BYTES });
+      const { records, errors } = scanHistory(existing?.bytes ?? Buffer.alloc(0), { collectRecords: true });
       if (errors.length) throw new Error(errors.join("; "));
       result = taskId === undefined ? records : records.filter((record) => record.task_id === taskId);
     } else {
       let scan;
       try {
-        scan = await scanHistory(repo, options.file === undefined ? file : historyFile(repo, options.file), {
-          required: options.file !== undefined,
-        });
+        const candidate = options.file === undefined ? file : historyFile(repo, options.file);
+        const existing = await readSafeFile(repo, candidate, { maxBytes: MAX_HISTORY_BYTES });
+        if (!existing && options.file !== undefined) throw new Error("history file does not exist");
+        scan = scanHistory(existing?.bytes ?? Buffer.alloc(0));
       } catch (error) {
         scan = { count: 0, errors: [error.message] };
       }

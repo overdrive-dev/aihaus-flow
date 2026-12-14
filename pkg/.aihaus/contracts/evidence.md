@@ -59,13 +59,19 @@ does not prove the evidence applies to that commit.
 
 ## Technical delivery history
 
-The designated writer may record a completed delivery in the project-owned,
-versionable `.aihaus/history/deliveries.jsonl` in either tracker mode. Each
+Every completed delivery requires one receipt in the project-owned, versionable
+`.aihaus/history/deliveries.jsonl` in either tracker mode. The designated writer
+appends the receipt before closing the delivery. Setup preserves this file and
+leaves it absent until the first append. Each
 append-only line uses `aihaus.delivery-history.v1` and includes `recorded_at`
 (ISO-8601), `task_id`, `summary`, `sha` (7–40 hex characters), `evidence`
 (references to actual checks or artifacts), `rollback`, `tracker_mode`, and
 `provider` (null for native or when the external provider comes from an
-unstructured legacy marker). Text fields are non-empty single lines.
+unstructured legacy marker). Text fields are non-empty single lines without
+control or bidirectional characters. The task ID accepts up to 128 characters.
+Summary, evidence and rollback accept up to 2,000 characters each. The JSONL
+file must be UTF-8, with up to 32 KiB per line and 16 MiB total. Append validates
+existing records before adding a new one. Fix validation errors before retrying.
 
 ```sh
 node .aihaus/tools/history.mjs append --task-id TASK-42 --summary "Validate intake" --sha 0123456 --evidence "node --test (exit 0)" --rollback "Revert 0123456"
@@ -78,8 +84,8 @@ Append uses the repository tracker by default. Pass `--tracker-mode` and
 `validate --file <repo-relative-path>` checks an alternate JSONL file.
 If an append is interrupted and leaves `deliveries.jsonl.lock`, verify that
 no writer is running and that the ledger validates before removing the stale
-lock and retrying. The history summarizes work. Acceptance, reviewer receipts and proof still
-follow the evidence contract above. Keep credential values out of the record.
+lock and retrying. The history summarizes work. Acceptance, reviewer receipts
+and proof still follow the evidence contract above. Keep credential values out of the record.
 
 ## Completing a file task
 
