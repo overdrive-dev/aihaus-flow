@@ -5,8 +5,8 @@ import { createHash } from "node:crypto";
 import { cp, lstat, mkdir, readFile, readdir, realpath, rm, rmdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { assertPathWithin } from "./.aihaus/tools/path-safety.mjs";
-import { hasExternalTaskAuthority } from "./.aihaus/tools/task.mjs";
+import { assertPathWithin, readSafeFile } from "./.aihaus/tools/path-safety.mjs";
+import { resolveTaskTracker } from "./.aihaus/tools/tracker-config.mjs";
 
 const packageRoot = path.dirname(fileURLToPath(import.meta.url));
 const sourceCheckoutRoot = path.resolve(packageRoot, "..");
@@ -39,6 +39,8 @@ const requiredSurface = [
   ".aihaus/roles/orchestrator.md",
   ".aihaus/rooms/feature/CONTEXT.md",
   ".aihaus/tools/refresh.mjs",
+  ".aihaus/tools/history.mjs",
+  ".aihaus/tools/tracker-config.mjs",
 ];
 const memoryFiles = [
   "project/README.md",
@@ -131,6 +133,9 @@ async function treeManifest(root, relative = "") {
       manifest.push({ path: childRelative, type: "directory" });
       manifest.push(...await treeManifest(child, childRelative));
     } else if (entry.isFile()) {
+      const info = await lstat(child);
+      if (!info.isFile()) throw new Error(`refusing non-regular entry in managed directory: ${child}`);
+      if (info.nlink !== 1) throw new Error(`refusing hard-linked managed file: ${child}`);
       manifest.push({ path: childRelative, type: "file", sha256: digest(await readFile(child)) });
     } else {
       throw new Error(`refusing non-regular entry in managed directory: ${child}`);
@@ -200,9 +205,8 @@ async function planManagedDirectory({ source, destination, root, check, force })
   if (!["missing", "directory"].includes(kind)) {
     throw new Error(`refusing non-directory managed surface: ${destination}`);
   }
-  const status = kind === "missing"
-    ? "created"
-    : !force && await directoriesEqual(source, destination) ? "unchanged" : "refreshed";
+  const same = kind === "directory" && await directoriesEqual(source, destination);
+  const status = kind === "missing" ? "created" : !force && same ? "unchanged" : "refreshed";
   if (!check && status !== "unchanged") {
     if (kind === "directory") await rm(destination, { recursive: true, force: true });
     await cp(source, destination, { recursive: true });
@@ -395,11 +399,11 @@ function findGitIgnoredPaths(repositoryRoot, relatives) {
   return new Set(result.stdout.split("\0").filter(Boolean).map((entry) => entry.replaceAll("\\", "/")));
 }
 
-async function verifyInstalledSurface(repositoryRoot, expectedDirectories = requiredDirectories) {
+async function verifyInstalledSurface(repositoryRoot, expectedDirectories, expectedMemory) {
   const missing = [];
   const required = [
     ...requiredSurface,
-    ...memoryFiles.map((file) => `.aihaus/memory/${file}`),
+    ...expectedMemory.map((file) => `.aihaus/memory/${file}`),
     ...expectedDirectories,
   ];
   for (const relative of required) {
@@ -531,6 +535,10 @@ async function install(target, { check = false, force = false, cachedPreflight =
     git: gitVersion(),
   };
   const repositoryRoot = await assertRepositoryRoot(path.resolve(target));
+  const taskTracker = await resolveTaskTracker(repositoryRoot);
+  const external = taskTracker.mode === "external";
+  const expectedMemory = external ? memoryFiles.filter((file) => file !== "kanban/README.md") : memoryFiles;
+  const expectedDirectories = external ? [".aihaus/state"] : requiredDirectories;
   const destinationRoot = path.join(repositoryRoot, ".aihaus");
   await assertPathWithin({ root: repositoryRoot, candidate: destinationRoot });
   const destinationKind = await entryKind(destinationRoot);
@@ -581,7 +589,10 @@ async function install(target, { check = false, force = false, cachedPreflight =
   const seeded = [];
   const wouldSeed = [];
   const preserved = [];
-  for (const relative of memoryFiles) {
+  if (external && await entryKind(path.join(destinationRoot, "memory/kanban/README.md")) === "file") {
+    preserved.push("memory/kanban/README.md");
+  }
+  for (const relative of expectedMemory) {
     const source = path.join(sourceRoot, "memory", relative);
     const destination = path.join(destinationRoot, "memory", relative);
     await assertPathWithin({ root: destinationRoot, candidate: destination });
@@ -602,8 +613,6 @@ async function install(target, { check = false, force = false, cachedPreflight =
       preserved.push(`memory/${relative}`);
     }
   }
-  const externalTaskAuthority = await hasExternalTaskAuthority(repositoryRoot);
-  const expectedDirectories = externalTaskAuthority ? [".aihaus/state"] : requiredDirectories;
   const missingDirectories = [];
   for (const relative of expectedDirectories) {
     const destination = path.join(repositoryRoot, relative);
@@ -668,12 +677,28 @@ async function install(target, { check = false, force = false, cachedPreflight =
   const warnings = [];
   const instructionWarnings = [];
   const override = path.join(repositoryRoot, "AGENTS.override.md");
-  if (await entryKind(override) === "file" && (await readFile(override, "utf8")).trim()) {
-    instructionWarnings.push({
-      path: "AGENTS.override.md",
-      reason: "Codex loads this non-empty override instead of AGENTS.md; the installed aihaus router is shadowed.",
-    });
-    warnings.push("AGENTS.override.md shadows the aihaus router in AGENTS.md; review the override instructions.");
+  const overrideInfo = await lstat(override).catch((error) => {
+    if (error.code === "ENOENT") return null;
+    throw error;
+  });
+  const maximumOverrideBytes = 1024 * 1024;
+  if (overrideInfo?.isSymbolicLink()) {
+    warnings.push("AGENTS.override.md is a symbolic link and was not read");
+  } else if (overrideInfo?.isFile()) {
+    if (overrideInfo.nlink > 1) {
+      warnings.push("AGENTS.override.md is hard-linked and was not read");
+    } else if (overrideInfo.size > maximumOverrideBytes) {
+      warnings.push("AGENTS.override.md exceeds " + maximumOverrideBytes + " bytes and was not read");
+    } else {
+      const instructions = await readSafeFile(repositoryRoot, override, { maxBytes: maximumOverrideBytes });
+      if (instructions?.bytes.toString("utf8").trim()) {
+        instructionWarnings.push({
+          path: "AGENTS.override.md",
+          reason: "Codex loads this non-empty override instead of AGENTS.md; the installed aihaus router is shadowed.",
+        });
+        warnings.push("AGENTS.override.md shadows the aihaus router in AGENTS.md; review the override instructions.");
+      }
+    }
   }
   if (!source.pinned) {
     warnings.push(
@@ -717,7 +742,7 @@ async function install(target, { check = false, force = false, cachedPreflight =
     retiredCleanup.length > 0 ||
     adapterChanges ||
     hostChanges;
-  const verification = await verifyInstalledSurface(repositoryRoot, expectedDirectories);
+  const verification = await verifyInstalledSurface(repositoryRoot, expectedDirectories, expectedMemory);
   if (!check && !verification.ok) {
     throw new Error(`installed surface verification failed: ${verification.missing.join(", ")}`);
   }
@@ -731,6 +756,7 @@ async function install(target, { check = false, force = false, cachedPreflight =
     target: repositoryRoot,
     preflight,
     source,
+    taskTracker,
     installed,
     created: check ? [] : plannedCreated,
     refreshed: check ? [] : plannedRefreshed,

@@ -2,13 +2,16 @@
 
 import { spawnSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { access, chmod, lstat, mkdir, readdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
+import { access, chmod, lstat, mkdir, readdir, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { assertPathWithin } from "./path-safety.mjs";
+import { assertDirectoryWithin, assertPathWithin, assertRegularFileWithin, readSafeFile, sameFile } from "./path-safety.mjs";
+import { resolveTaskTracker } from "./tracker-config.mjs";
 
 const minimumNodeMajor = 22;
 const packetRelative = ".aihaus/state/bootstrap/discovery.json";
 const maximumHashedBytes = 1024 * 1024;
+const maximumPacketBytes = 16 * 1024 * 1024;
+const sourcePathspec = ["--", ".", ":(top,exclude).aihaus"];
 const hostAdapterPaths = new Set([
   ".agents/skills/aih-refresh/SKILL.md",
   ".claude/skills/aih-refresh/SKILL.md",
@@ -224,7 +227,7 @@ function git(repository, args, allowFailure = false, input = undefined) {
 
 function gitPaths(repository, args, allowFailure = false) {
   const output = git(repository, args, allowFailure);
-  return output === null ? [] : output.split("\0").filter(Boolean).map(normalize);
+  return output === null ? [] : output.split("\0").filter(Boolean);
 }
 
 async function repositoryRoot(requested) {
@@ -255,28 +258,27 @@ function isInternal(relative) {
     .some((segment) => ignoredSegments.has(segment));
 }
 
-function isSensitive(relative) {
-  const lower = normalize(relative).toLowerCase();
-  const segments = lower.split("/");
-  const base = segments.at(-1) ?? "";
-  const ext = path.posix.extname(base);
+function isSensitiveSegment(segment, directory) {
   const alwaysSensitiveToken = /(^|[-_.])(secret|secrets|credential|credentials|private[-_]?keys?)([-_.]|$)/;
   const dataSensitiveToken = /(^|[-_.])(secret|secrets|credential|credentials|password|passwords|token|tokens|private[-_]?keys?|test[-_]?users?)([-_.]|$)/;
-  if (
-    segments.slice(0, -1).some((segment) => sensitiveSegments.has(segment) || dataSensitiveToken.test(segment))
-  ) {
+  if (sensitiveSegments.has(segment)) return true;
+  if ((segment === ".env" || segment.startsWith(".env.")) && !/^\.env\.(?:example|sample|template)$/.test(segment)) {
     return true;
   }
-  if ((base === ".env" || base.startsWith(".env.")) && !/^\.env\.(?:example|sample|template)$/.test(base)) {
+  if ([".npmrc", ".pypirc", ".netrc", "_netrc", "kubeconfig", "auth.json"].includes(segment)) {
     return true;
   }
-  if ([".npmrc", ".pypirc", ".netrc", "_netrc", "kubeconfig", "auth.json"].includes(base)) {
-    return true;
-  }
-  if (/\.(pem|key|p8|p12|pfx|jks|keystore|tfvars)$/.test(base)) return true;
-  if (/^terraform\.tfstate(?:\.|$)/.test(base)) return true;
-  if (/(?:play[-_]?store[-_]?key|service[-_]?account).*\.json$/.test(base)) return true;
-  return codeExtensions.has(ext) ? alwaysSensitiveToken.test(base) : dataSensitiveToken.test(base);
+  if (/\.(pem|key|p8|p12|pfx|jks|keystore|tfvars)$/.test(segment)) return true;
+  if (/^terraform\.tfstate(?:\.|$)/.test(segment)) return true;
+  if (/(?:play[-_]?store[-_]?key|service[-_]?account).*\.json$/.test(segment)) return true;
+  const ext = path.posix.extname(segment);
+  return !directory && codeExtensions.has(ext) ? alwaysSensitiveToken.test(segment) : dataSensitiveToken.test(segment);
+}
+
+function isSensitive(relative) {
+  const segments = normalize(relative).toLowerCase().split("/");
+  return segments.slice(0, -1).some((segment) => isSensitiveSegment(segment, true)) ||
+    isSensitiveSegment(segments.at(-1) ?? "", false);
 }
 
 function stripAihausManagedBlock(text) {
@@ -466,10 +468,22 @@ async function memoryTargets(repository, sources, warnings) {
     let currentDigest = null;
     let hasContent = false;
     let hasProvenance = false;
-    if (await exists(file)) {
-      const content = await readFile(file);
-      currentDigest = digest(content);
-      const text = markdownText(content);
+    const info = await lstat(file).catch((error) => {
+      if (error.code === "ENOENT") return null;
+      throw error;
+    });
+    if (info?.isFile() && !info.isSymbolicLink() && (info.nlink > 1 || info.size > maximumHashedBytes)) {
+      status = "existing";
+      if (info.nlink > 1) {
+        warnings.push("canonical memory target is hard-linked and was not read: " + relative);
+      } else {
+        warnings.push("canonical memory target exceeds " + maximumHashedBytes + " bytes and was not read: " + relative);
+      }
+    } else if (info) {
+      const content = await readSafeFile(repository, file, { maxBytes: maximumHashedBytes });
+      if (!content) throw new Error("canonical memory target changed during refresh: " + relative);
+      currentDigest = digest(content.bytes);
+      const text = markdownText(content.bytes);
       status = templateHashes.get(spec.name) === digest(text) ? "template" : "existing";
       hasContent = status === "existing" && hasMemoryContent(text);
       hasProvenance = hasSourceProvenance(text, sources);
@@ -540,23 +554,48 @@ function memoryGapsFor(packet) {
 
 // shortcut: bare legacy paths are tokenized and checked against Git/discovery;
 // use backticks for paths containing spaces, one source per hash citation.
-const pathTokenPattern = /[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)*/g;
+const pathTokenPattern = /[A-Za-z0-9_.-]+(?:[\\/][A-Za-z0-9_.-]+)*/g;
 const provenanceKeywordPattern = /\b(?:review(?:ed|s)?|verified|(?<!\breverted\s+)(?:at\s+)?commit)\b/gi;
 const commitTokenPattern = /\b[0-9a-f]{7,40}\b/gi;
 const blockSplitPattern = /\n\s*\n|\n(?=\s*(?:[-*+]|\d+\.)\s)/;
 
-function citedPaths(text) {
+function resolveCitedPath(token, knownPaths = null) {
+  const unprefixed = token.replace(/^(?:\.\/)+/, "");
+  const withoutLine = unprefixed.replace(/:\d+(?:-\d+)?$/, "");
+  const withoutTrailingDot = unprefixed.replace(/\.$/, "");
+  const withoutTrailingDotAndLine = withoutTrailingDot.replace(/:\d+(?:-\d+)?$/, "");
+  const withoutTrailingDots = unprefixed.replace(/\.+$/, "");
+  const withoutTrailingDotsAndLine = withoutTrailingDots.replace(/:\d+(?:-\d+)?$/, "");
+  const cleaned = withoutLine.replace(/\.+$/, "");
+  if (knownPaths) {
+    for (const candidate of [
+      token,
+      unprefixed,
+      withoutLine,
+      withoutTrailingDot,
+      withoutTrailingDotAndLine,
+      withoutTrailingDots,
+      withoutTrailingDotsAndLine,
+      withoutLine.replace(/\.$/, ""),
+      cleaned,
+    ]) {
+      if (knownPaths.has(candidate)) return candidate;
+    }
+  }
+  return normalize(cleaned).replace(/^(?:\.\/)+/, "");
+}
+
+function isSafeCitedPath(token) {
+  const normalized = normalize(token);
+  return Boolean(token) && !token.includes("*") && !token.includes("?") &&
+    !path.isAbsolute(token) && !path.win32.isAbsolute(normalized) && !normalized.split("/").includes("..");
+}
+
+function citedPaths(text, knownPaths = null) {
   return [...new Set([
     ...[...text.matchAll(/`([^`\n]+)`/g)].map((match) => match[1]),
     ...(text.replace(/`[^`\n]+`/g, " ").match(pathTokenPattern) ?? []),
-  ].map((token) => normalize(token).replace(/:\d+(?:-\d+)?$/, "").replace(/\.+$/, ""))
-    .filter((token) =>
-      token &&
-      !token.includes("*") &&
-      !token.includes("?") &&
-      !path.posix.isAbsolute(token) &&
-      !token.split("/").includes("..")
-    ))];
+  ].map((token) => resolveCitedPath(token, knownPaths)).filter(isSafeCitedPath))];
 }
 
 function extractProvenanceTokens(text) {
@@ -577,8 +616,9 @@ function extractProvenanceTokens(text) {
 }
 
 function hasSourceProvenance(text, sources) {
-  return (extractProvenanceTokens(text).length > 0 || /\bsha256:\s*[0-9a-f]{64}\b/i.test(text)) &&
-    citedPaths(text).some((source) => sources.some((candidate) => candidate.path === source));
+  if (extractProvenanceTokens(text).length === 0 && !/\bsha256:\s*[0-9a-f]{64}\b/i.test(text)) return false;
+  const knownPaths = new Set(sources.map((candidate) => candidate.path));
+  return citedPaths(text, knownPaths).some((source) => knownPaths.has(source));
 }
 
 function primeCommitCache(repository, tokens, cache) {
@@ -601,64 +641,64 @@ function citedCommits(repository, text, cache) {
 
 function blockDeclaredSources(block, knownPaths) {
   const declared = [...block.matchAll(/\bsource:\s*(?:`([^`]+)`|([^\s(),;]+))/gi)]
-    .map((match) => normalize(match[1] ?? match[2]).replace(/:\d+(?:-\d+)?$/, "").replace(/\.+$/, ""));
-  return [...new Set([...citedPaths(block).filter((source) => knownPaths.has(source)), ...declared])]
-    .filter((source) =>
-      source &&
-      !source.includes("*") &&
-      !source.includes("?") &&
-      !isInternal(source) &&
-      !isSensitive(source) &&
-      !source.split("/").includes("..") &&
-      !path.isAbsolute(source)
-    );
+    .map((match) => resolveCitedPath(match[1] ?? match[2], knownPaths)).filter(isSafeCitedPath);
+  return [...new Set([...citedPaths(block, knownPaths).filter((source) => knownPaths.has(source)), ...declared])]
+    .filter((source) => !isInternal(source) && !isSensitive(source));
 }
 
-async function topicMemoryPages(repository, sources, canonicalPaths) {
+async function topicMemoryFiles(repository, canonicalPaths, warnings) {
   const projectRoot = path.join(repository, ".aihaus", "memory", "project");
-  await assertPathWithin({ root: repository, candidate: projectRoot });
-  const rootInfo = await lstat(projectRoot).catch((error) => {
-    if (error.code === "ENOENT") return null;
-    throw error;
-  });
-  if (!rootInfo || !rootInfo.isDirectory() || rootInfo.isSymbolicLink()) return [];
-
   const files = [];
-  const rootEntries = (await readdir(projectRoot)).sort((left, right) => left.localeCompare(right));
-  for (const name of rootEntries) {
-    if (name.startsWith(".")) continue;
-    const candidate = path.join(projectRoot, name);
-    const info = await lstat(candidate).catch((error) => {
-      if (error.code === "ENOENT") return null;
-      throw error;
-    });
-    if (!info || info.isSymbolicLink()) continue;
-    await assertPathWithin({ root: repository, candidate });
-    if (info.isFile()) {
-      if (!name.toLowerCase().endsWith(".md") || name.toLowerCase() === "readme.md") continue;
-      const relative = `.aihaus/memory/project/${name}`;
-      if (!canonicalPaths.has(relative)) files.push({ relative, file: candidate, size: info.size });
-    } else if (info.isDirectory()) {
-      const subEntries = (await readdir(candidate)).sort((left, right) => left.localeCompare(right));
-      for (const subName of subEntries) {
-        if (subName.startsWith(".") || !subName.toLowerCase().endsWith(".md") || subName.toLowerCase() === "readme.md") continue;
-        const subCandidate = path.join(candidate, subName);
-        const subInfo = await lstat(subCandidate).catch((error) => {
-          if (error.code === "ENOENT") return null;
-          throw error;
-        });
-        if (!subInfo || !subInfo.isFile() || subInfo.isSymbolicLink()) continue;
-        await assertPathWithin({ root: repository, candidate: subCandidate });
-        const relative = `.aihaus/memory/project/${name}/${subName}`;
-        if (!canonicalPaths.has(relative)) files.push({ relative, file: subCandidate, size: subInfo.size });
+  const visited = new Set();
+
+  async function visit(directory) {
+    const info = await assertDirectoryWithin({ root: repository, candidate: directory });
+    if (!info) return;
+    const identity = `${info.dev}:${info.ino}`;
+    if (visited.has(identity)) return;
+    visited.add(identity);
+
+    const names = (await readdir(directory)).sort((left, right) => left.localeCompare(right));
+    if (!sameFile(info, await assertDirectoryWithin({ root: repository, candidate: directory }))) {
+      throw new Error("topic memory directory changed during refresh: " + path.relative(repository, directory));
+    }
+    for (const name of names) {
+      if (name.startsWith(".") || name.toLowerCase() === "readme.md") continue;
+      const file = path.join(directory, name);
+      const entry = await lstat(file).catch((error) => {
+        if (error.code === "ENOENT") return null;
+        throw error;
+      });
+      if (!entry || entry.isSymbolicLink()) continue;
+      const relative = normalize(path.relative(repository, file));
+      await assertPathWithin({ root: projectRoot, candidate: file });
+      if (entry.isDirectory()) {
+        if (isSensitive(relative + "/probe.md")) continue;
+        await visit(file);
+        continue;
       }
+      if (!entry.isFile() || !name.toLowerCase().endsWith(".md")) continue;
+      if (isSensitive(relative)) continue;
+      if (canonicalPaths.some((canonical) => samePath(canonical, relative))) continue;
+
+      const reason = entry.nlink > 1 ? "is hard-linked"
+        : entry.size > maximumHashedBytes ? "exceeds " + maximumHashedBytes + " bytes" : null;
+      if (reason) warnings.push("topic memory page " + reason + " and was not read: " + relative);
+      files.push({ relative, file, readable: !reason });
     }
   }
 
+  await visit(projectRoot);
+  return files;
+}
+
+async function topicMemoryPages(repository, sources, files) {
   const pages = [];
-  for (const { relative, file, size } of files) {
-    if (size > maximumHashedBytes) continue;
-    const text = markdownText(await readFile(file));
+  for (const { relative, file, readable } of files) {
+    if (!readable) continue;
+    const content = await readSafeFile(repository, file, { maxBytes: maximumHashedBytes });
+    if (!content) continue;
+    const text = markdownText(content.bytes);
     pages.push({
       target: {
         path: relative,
@@ -671,23 +711,87 @@ async function topicMemoryPages(repository, sources, canonicalPaths) {
   return pages;
 }
 
-async function staleClaimsFor(repository, packet) {
+function reviewedPaths(repository, reviewed) {
+  const paths = new Set();
+  const allowedTopTrees = [];
+  const rootEntries = git(repository, ["ls-tree", "-z", reviewed], true) ?? "";
+  for (const record of rootEntries.split("\0")) {
+    const separator = record.indexOf("\t");
+    if (separator < 0) continue;
+    const header = record.slice(0, separator).match(/^[0-7]{6} (tree|blob|commit) [0-9a-f]{40}(?:[0-9a-f]{24})?$/);
+    const rawName = record.slice(separator + 1);
+    if (!header || !rawName || rawName === "." || rawName === ".." || rawName.includes("/")) continue;
+    if (isInternal(rawName) || isSensitive(rawName)) continue;
+    if (header[1] === "tree") {
+      if (!rawName.includes("\\") && !isSensitive(rawName + "/_")) allowedTopTrees.push(rawName);
+    } else {
+      paths.add(rawName);
+    }
+  }
+
+  // Leave room for Git's fixed arguments and Windows quoting.
+  const maximumBatchLength = 8000;
+  const batches = [];
+  let batch = [];
+  let batchLength = 0;
+  for (const rawName of allowedTopTrees) {
+    const selector = ":(literal)" + rawName;
+    const selectorLength = selector.length + 3;
+    if (batch.length && batchLength + selectorLength > maximumBatchLength) {
+      batches.push(batch);
+      batch = [];
+      batchLength = 0;
+    }
+    batch.push(selector);
+    batchLength += selectorLength;
+  }
+  if (batch.length) batches.push(batch);
+
+  for (const selectors of batches) {
+    for (const relative of gitPaths(repository, ["ls-tree", "-r", "--name-only", "-z", reviewed, "--", ...selectors], true)) {
+      if (!isInternal(relative) && !isSensitive(relative)) paths.add(relative);
+    }
+  }
+  return paths;
+}
+
+async function sourceExists(repository, relative) {
+  if (process.platform === "win32" && relative.includes("\\")) return false;
+  const candidate = path.join(repository, ...relative.split("/"));
+  try {
+    return Boolean(await assertRegularFileWithin({ root: repository, candidate, rejectHardLinks: false }));
+  } catch {
+    return false;
+  }
+}
+
+async function staleClaimsFor(repository, packet, topicFiles) {
   const claims = [];
   const commitCache = new Map();
   const reviewCache = new Map();
   const currentSources = new Map(packet.sources.map((source) => [source.path, source]));
-  const canonicalPaths = new Set(packet.memoryTargets.map((target) => target.path));
+  const knownWorkingPaths = new Set(currentSources.keys());
+  for (const { path, reason } of packet.excluded ?? []) {
+    if (
+      (reason === "missing-worktree" || reason === "symbolic-link" || reason === "hard-linked-file") &&
+      !isInternal(path) &&
+      !isSensitive(path)
+    ) {
+      knownWorkingPaths.add(path);
+    }
+  }
   const pages = [];
   const allTokens = [];
   for (const target of packet.memoryTargets) {
-    if (target.status !== "existing") continue;
+    if (target.status !== "existing" || !target.sha256) continue;
     const file = path.join(repository, ...target.path.split("/"));
-    await assertPathWithin({ root: repository, candidate: file });
-    const text = markdownText(await readFile(file));
+    const content = await readSafeFile(repository, file, { maxBytes: maximumHashedBytes });
+    if (!content) continue;
+    const text = markdownText(content.bytes);
     allTokens.push(...extractProvenanceTokens(text));
     pages.push({ target, text });
   }
-  for (const page of await topicMemoryPages(repository, packet.sources, canonicalPaths)) {
+  for (const page of await topicMemoryPages(repository, packet.sources, topicFiles)) {
     allTokens.push(...extractProvenanceTokens(page.text));
     pages.push(page);
   }
@@ -695,12 +799,12 @@ async function staleClaimsFor(repository, packet) {
 
   for (const { target, text } of pages) {
     const allPageCommits = citedCommits(repository, text, commitCache);
-    const knownPaths = new Set(currentSources.keys());
+    const knownPaths = new Set(knownWorkingPaths);
     for (const reviewed of allPageCommits) {
       if (!reviewCache.has(reviewed)) {
         reviewCache.set(reviewed, {
-          paths: new Set(gitPaths(repository, ["ls-tree", "-r", "--name-only", "-z", reviewed], true)),
-          changed: new Set(gitPaths(repository, ["diff", "--no-renames", "--name-only", "-z", reviewed, "--"], true)),
+          paths: reviewedPaths(repository, reviewed),
+          changed: new Set(gitPaths(repository, ["diff", "--no-renames", "--name-only", "-z", reviewed, ...sourcePathspec], true)),
         });
       }
       for (const source of reviewCache.get(reviewed).paths) knownPaths.add(source);
@@ -715,7 +819,7 @@ async function staleClaimsFor(repository, packet) {
         !/^\s*(?:[-*+]|\d+\.)\s/.test(block) &&
         blockDeclaredSources(block, knownPaths).length === 0 &&
         !/\bsource:\s*\S/i.test(block) &&
-        !citedPaths(block).some((token) => isSensitive(token) || isInternal(token)) &&
+        !citedPaths(block, knownPaths).some((token) => isSensitive(token) || isInternal(token)) &&
         ![...block.matchAll(/`([^`\n]+)`/g)].some(([, token]) => !/^[0-9a-f]{7,40}$/i.test(token.trim()))
       ) {
         for (const commit of citedCommits(repository, block, commitCache)) pageLevelCommits.add(commit);
@@ -739,7 +843,7 @@ async function staleClaimsFor(repository, packet) {
           if (hashes.length !== 1 || sources.length !== 1) {
             report(source, "ambiguous-review-provenance");
           } else if (currentSources.get(source)?.sha256 !== hashes[0]) {
-            report(source, await exists(path.join(repository, source)) ? "source-changed-since-review" : "source-missing");
+            report(source, await sourceExists(repository, source) ? "source-changed-since-review" : "source-missing");
           }
           continue;
         }
@@ -753,7 +857,7 @@ async function staleClaimsFor(repository, packet) {
             if (!ambiguous) report(source, "source-not-at-review", reviewed);
           }
           else if (review.changed.has(source)) {
-            report(source, await exists(path.join(repository, source)) ? "source-changed-since-review" : "source-missing", reviewed);
+            report(source, await sourceExists(repository, source) ? "source-changed-since-review" : "source-missing", reviewed);
           }
         }
         if (ambiguous) report(source, "ambiguous-review-provenance");
@@ -764,14 +868,14 @@ async function staleClaimsFor(repository, packet) {
   return claims;
 }
 
-async function discover(repository) {
+async function discover(repository, taskTracker) {
   const warnings = [];
   const commit = git(repository, ["rev-parse", "--verify", "HEAD"], true)?.trim() || null;
   const branch = git(repository, ["branch", "--show-current"], true)?.trim() || null;
-  const tracked = new Set(gitPaths(repository, ["ls-files", "--cached", "-z"]));
-  const untracked = new Set(gitPaths(repository, ["ls-files", "--others", "--exclude-standard", "-z"]));
+  const tracked = new Set(gitPaths(repository, ["ls-files", "--cached", "-z", ...sourcePathspec]));
+  const untracked = new Set(gitPaths(repository, ["ls-files", "--others", "--exclude-standard", "-z", ...sourcePathspec]));
   const changed = commit
-    ? new Set(gitPaths(repository, ["diff", "HEAD", "--name-only", "-z", "--"]))
+    ? new Set(gitPaths(repository, ["diff", "HEAD", "--name-only", "-z", ...sourcePathspec]))
     : new Set();
   const all = [...new Set([...tracked, ...untracked])].sort();
   const safePaths = all.filter((relative) => !isInternal(relative) && !isSensitive(relative));
@@ -803,6 +907,9 @@ async function discover(repository) {
   for (let offset = 0; offset < candidates.length; offset += batchSize) {
     const batch = candidates.slice(offset, offset + batchSize);
     const outcomes = await Promise.all(batch.map(async ({ relative, kinds }) => {
+      if (process.platform === "win32" && relative.includes("\\")) {
+        return { excluded: { path: relative, reason: "missing-worktree" } };
+      }
       const file = path.join(repository, ...relative.split("/"));
       await ensureParentWithin(file);
       let info;
@@ -814,16 +921,18 @@ async function discover(repository) {
       }
       if (info.isSymbolicLink()) return { excluded: { path: relative, reason: "symbolic-link" } };
       if (!info.isFile()) return null;
+      if (info.nlink !== 1) return { excluded: { path: relative, reason: "hard-linked-file" } };
       let sha256 = null;
       let text = null;
       let warning = null;
       if (info.size <= maximumHashedBytes) {
-        const content = await readFile(file);
-        text = content.toString("utf8");
+        const content = await readSafeFile(repository, file, { maxBytes: maximumHashedBytes });
+        if (!content) return { excluded: { path: relative, reason: "missing-worktree" } };
+        text = content.bytes.toString("utf8");
         if (isGeneratedAihausAdapter(relative, text)) {
           return { excluded: { path: relative, reason: "aihaus-managed-adapter" } };
         }
-        sha256 = digest(content);
+        sha256 = digest(content.bytes);
       } else {
         warning = "source exceeds hash limit and was not read: " + relative;
       }
@@ -862,6 +971,7 @@ async function discover(repository) {
   const conflicts = identityConflicts(manifests);
   const layout = layoutFacts(safePaths.filter((relative) => !hostAdapterPaths.has(normalize(relative))));
   const targets = await memoryTargets(repository, sources, warnings);
+  const topicFiles = await topicMemoryFiles(repository, targets.map(({ path }) => path), warnings);
   const readiness = readinessFor(sources, targets);
   if (!commit) warnings.push("repository has no reviewed Git commit; provenance is worktree-only");
   if (sourcePaths(sources, "adapter").length === 0) {
@@ -875,6 +985,7 @@ async function discover(repository) {
 
   const packet = {
     schema: "aihaus.bootstrap.discovery.v1",
+    taskTracker,
     repository: {
       root: repository,
       name: path.basename(repository),
@@ -913,34 +1024,45 @@ async function discover(repository) {
       canonicalMemory: ".aihaus/memory/project/",
     },
   };
-  return { packet, warnings };
+  return { packet, warnings, topicFiles };
 }
 
-async function packetState(repository, packet) {
+async function packetState(repository, packet, mode, warnings) {
   const file = path.join(repository, ...packetRelative.split("/"));
   await assertPathWithin({ root: repository, candidate: file });
   const next = JSON.stringify(packet, null, 2) + "\n";
-  const present = await exists(file);
-  const current = present ? await readFile(file, "utf8") : null;
+  if (Buffer.byteLength(next) > maximumPacketBytes) throw new Error("new discovery packet exceeds " + maximumPacketBytes + " bytes");
+  let current;
+  let replaceLinkedPacket = false;
+  try {
+    current = await readSafeFile(repository, file, { maxBytes: maximumPacketBytes });
+  } catch (error) {
+    if (error.code !== "AIHAUS_HARD_LINK" || mode !== "apply") throw error;
+    // Keep the legacy apply behavior without reading through the shared inode.
+    replaceLinkedPacket = true;
+    warnings.push("discovery packet is hard-linked and will be replaced without reading it: " + packetRelative);
+  }
   return {
     file,
     next,
-    present,
-    same: current === next,
+    present: replaceLinkedPacket || current !== null,
+    same: current?.bytes.toString("utf8") === next,
     digest: digest(next),
   };
 }
 
-function baseResult(repository, mode, packet, warnings, state) {
+function baseResult(repository, mode, packet, warnings, state, topicFiles) {
   const preserved = packet.memoryTargets
     .filter((target) => target.status !== "missing")
-    .map((target) => target.path);
+    .map((target) => target.path)
+    .concat(topicFiles.map(({ relative }) => relative));
   if (state.present && state.same) preserved.push(packetRelative);
   return {
     schema: "aihaus.bootstrap.result.v1",
     ok: true,
     repo: repository,
     mode,
+    taskTracker: packet.taskTracker,
     commit: packet.repository.commit,
     created: [],
     updated: [],
@@ -983,14 +1105,16 @@ async function replaceFile(file, content) {
 async function execute(options) {
   assertNodeRuntime();
   const repository = await repositoryRoot(options.repo);
-  const { packet, warnings } = await discover(repository);
-  const state = await packetState(repository, packet);
+  const taskTracker = await resolveTaskTracker(repository);
+  const { packet, warnings, topicFiles } = await discover(repository, taskTracker);
   const mode = options.status ? "status" : options.dryRun ? "dry-run" : "apply";
-  const result = baseResult(repository, mode, packet, warnings, state);
+  const state = await packetState(repository, packet, mode, warnings);
+  const result = baseResult(repository, mode, packet, warnings, state, topicFiles);
 
   if (options.status) {
     result.packet.action = state.present ? state.same ? "unchanged" : "stale" : "missing";
     result.status = {
+      taskTracker,
       discoveryInitialized: state.present,
       initialized: state.present && packet.readiness.memoryReadiness === "ready",
       readyForSynthesis: packet.readiness.readyForSynthesis,
@@ -998,7 +1122,7 @@ async function execute(options) {
       memoryReadiness: packet.readiness.memoryReadiness,
       stale: state.present ? !state.same : null,
       memoryGaps: memoryGapsFor(packet),
-      staleClaims: await staleClaimsFor(repository, packet),
+      staleClaims: await staleClaimsFor(repository, packet, topicFiles),
     };
     return result;
   }

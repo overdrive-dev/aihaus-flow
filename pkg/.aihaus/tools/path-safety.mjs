@@ -1,4 +1,5 @@
-import { lstat, realpath } from "node:fs/promises";
+import { constants } from "node:fs";
+import { lstat, open, realpath } from "node:fs/promises";
 import path from "node:path";
 
 async function exists(target) {
@@ -54,4 +55,100 @@ export async function assertPathWithin({ root, candidate, allowRoot = false }) {
   }
 
   return { root: resolvedRoot, candidate: resolvedCandidate };
+}
+
+function assertRegularFile(info, label, rejectHardLinks) {
+  if (!info.isFile()) throw new Error("expected a regular file: " + label);
+  if (rejectHardLinks && info.nlink !== 1n) {
+    throw Object.assign(new Error("refusing hard-linked file: " + label), { code: "AIHAUS_HARD_LINK" });
+  }
+}
+
+async function inspectPathWithin({ root, candidate, directory, rejectHardLinks }) {
+  const relative = path.relative(root, candidate);
+  const parts = relative.split(path.sep);
+  if (!relative || parts[0] === ".." || path.isAbsolute(relative)) {
+    throw new Error("refusing operation outside allowed root");
+  }
+
+  let current = root;
+  let info;
+  for (const [index, part] of parts.entries()) {
+    current = path.join(current, part);
+    info = await lstat(current, { bigint: true }).catch((error) => {
+      if (error.code === "ENOENT") return null;
+      throw error;
+    });
+    if (!info) break;
+    const label = path.relative(root, current);
+    if (info.isSymbolicLink()) throw new Error("refusing symbolic link: " + label);
+    if (!directory && index === parts.length - 1) {
+      assertRegularFile(info, label, rejectHardLinks);
+    } else if (!info.isDirectory()) {
+      throw new Error("expected a directory: " + label);
+    }
+  }
+
+  await assertPathWithin({ root, candidate });
+  return info;
+}
+
+export function assertRegularFileWithin({ root, candidate, rejectHardLinks = true }) {
+  return inspectPathWithin({ root, candidate, directory: false, rejectHardLinks });
+}
+
+export function assertDirectoryWithin({ root, candidate }) {
+  return inspectPathWithin({ root, candidate, directory: true });
+}
+
+export function sameFile(left, right) {
+  return left?.dev === right?.dev && left?.ino === right?.ino;
+}
+
+export async function withSafeFile(root, candidate, { maxBytes = Infinity, rejectHardLinks = true, create = false }, operation) {
+  const checked = await assertRegularFileWithin({ root, candidate, rejectHardLinks });
+  if (!checked && !create) return null;
+  const label = path.relative(root, candidate);
+  const access = create ? constants.O_RDWR | constants.O_CREAT : constants.O_RDONLY;
+  const flags = access | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
+  const handle = await open(candidate, flags, 0o600);
+  try {
+    const info = await handle.stat({ bigint: true });
+    assertRegularFile(info, label, rejectHardLinks);
+    // Recheck the path after opening, including on systems without O_NOFOLLOW.
+    const current = await assertRegularFileWithin({ root, candidate, rejectHardLinks });
+    if (!sameFile(info, current) || (checked && !sameFile(info, checked))) {
+      throw new Error("file changed while opening: " + label);
+    }
+    if (info.size > maxBytes) throw new Error("file exceeds " + maxBytes + " bytes: " + label);
+    return await operation(handle, info);
+  } finally {
+    await handle.close();
+  }
+}
+
+export async function readExactly(handle, bytes, length, position, label) {
+  let offset = 0;
+  while (offset < length) {
+    const { bytesRead } = await handle.read(bytes, offset, length - offset, position + offset);
+    if (bytesRead === 0) throw new Error("file changed while reading: " + label);
+    offset += bytesRead;
+  }
+}
+
+export async function readFileSnapshot(handle, size, label) {
+  // A file can grow after stat. Keep the read bounded even in that case.
+  const bytes = Buffer.alloc(size);
+  await readExactly(handle, bytes, size, 0, label);
+  const extra = await handle.read(Buffer.alloc(1), 0, 1, size);
+  if (extra.bytesRead > 0) throw new Error("file changed while reading: " + label);
+  return bytes;
+}
+
+export function readSafeFile(root, candidate, options = {}) {
+  return withSafeFile(root, candidate, options, async (handle, info) => ({
+    info,
+    bytes: (options.maxBytes ?? Infinity) === Infinity ? await handle.readFile()
+      : await readFileSnapshot(handle, Number(info.size), path.relative(root, candidate)),
+  }));
 }

@@ -2,12 +2,19 @@
 
 import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { realpathSync } from "node:fs";
-import { access, chmod, lstat, mkdir, readdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
+import { constants, realpathSync } from "node:fs";
+import { access, chmod, mkdir, open, readdir, realpath, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { assertPathWithin } from "./path-safety.mjs";
+import {
+  assertDirectoryWithin, assertPathWithin, assertRegularFileWithin, readSafeFile, sameFile,
+} from "./path-safety.mjs";
 import { validateEvidenceDocument } from "./evidence-validate.mjs";
+import { resolveTaskTracker } from "./tracker-config.mjs";
+
+export async function hasExternalTaskAuthority(repo) {
+  return (await resolveTaskTracker(repo)).mode === "external";
+}
 
 const usage = [
   "Usage: node .aihaus/tools/task.mjs <command> [--json]",
@@ -21,51 +28,6 @@ const usage = [
 ].join("\n");
 
 export const statuses = ["backlog", "todo", "doing", "review", "done"];
-
-const inactiveStatusPattern = /^[ \t]*(?:(?:[-*+]|\d+\.)[ \t]+)?[`*_]*status[`*_]*:[`*_]*[ \t]*[`*_]*(?:proposed|draft|superseded|rejected)\b/im;
-const bareStatusSectionPattern = /^###[ \t]+status[ \t]*\n+(?:[-*+][ \t]+)?[`*_]*(?:proposed|draft|superseded|rejected)\b/im;
-const externalAuthorityPattern = /^[ \t]*(?:(?:[-*+]|\d+\.)[ \t]+)?[`*_]*task authority[`*_]*:[`*_]*[ \t]*[`*_]*external\b/im;
-
-function hasActiveExternalAuthority(content) {
-  const cleaned = content
-    .replace(/^\uFEFF/, "")
-    .replace(/\r\n?/g, "\n")
-    .replace(/<!--[\s\S]*?-->/g, "")
-    .replace(/^(`{3,}|~{3,})[^\n]*\n[\s\S]*?^\1[ \t]*$/gm, "");
-  for (const h2Section of cleaned.split(/^(?=##(?!#)\s)/m)) {
-    const firstH3 = h2Section.search(/^###(?!#)\s/m);
-    const h2HeaderBody = firstH3 < 0 ? h2Section : h2Section.slice(0, firstH3);
-    if (inactiveStatusPattern.test(h2HeaderBody) || bareStatusSectionPattern.test(h2Section)) continue;
-    const subsections = firstH3 < 0 ? [h2Section] : [h2HeaderBody, ...h2Section.slice(firstH3).split(/^(?=###(?!#)\s)/m)];
-    for (const subsection of subsections) {
-      if (inactiveStatusPattern.test(subsection)) continue;
-      if (externalAuthorityPattern.test(subsection)) return true;
-    }
-  }
-  return false;
-}
-
-export async function hasExternalTaskAuthority(repo) {
-  for (const name of ["decisions.md", "procedures.md"]) {
-    const candidate = path.join(repo, ".aihaus", "memory", "project", name);
-    try {
-      const info = await lstat(candidate);
-      if (!info.isFile() || info.isSymbolicLink()) continue;
-      await assertPathWithin({ root: repo, candidate });
-      if (hasActiveExternalAuthority(await readFile(candidate, "utf8"))) return true;
-    } catch (error) {
-      if (error.code === "ENOENT") continue;
-      throw error;
-    }
-  }
-  return false;
-}
-
-async function assertFileKanbanActive(repo) {
-  if (await hasExternalTaskAuthority(repo)) {
-    throw new Error("file kanban is inactive (Task authority: external); use the accepted external tracker");
-  }
-}
 
 async function exists(target) {
   try {
@@ -98,27 +60,46 @@ function dateStamp(now = new Date()) {
   return now.toISOString().slice(2, 10).replaceAll("-", "");
 }
 
-async function taskBoard() {
-  const repo = await realpath(gitRoot());
+async function taskBoard(repo, { allowMissing = false } = {}) {
   const board = path.join(repo, ".aihaus", "memory", "kanban");
-  if (!(await exists(board))) throw new Error("aihaus file kanban is not installed");
-  await assertPathWithin({ root: repo, candidate: board });
+  const info = await assertDirectoryWithin({ root: repo, candidate: board });
+  if (!info) {
+    if (allowMissing) return null;
+    throw new Error("aihaus file kanban is not installed");
+  }
+  for (const status of statuses) await statusDirectory(repo, board, status);
   return { repo, board };
 }
 
 async function roomExists(repo, room) {
-  return exists(path.join(repo, ".aihaus", "rooms", room, "CONTEXT.md"));
+  if (!/^[a-z0-9][a-z0-9._-]{0,63}$/i.test(room) || /\s/u.test(room) || room.includes("..")) {
+    return false;
+  }
+  const rooms = path.join(repo, ".aihaus", "rooms");
+  const context = path.join(rooms, room, "CONTEXT.md");
+  const info = await assertRegularFileWithin({ root: repo, candidate: context });
+  await assertPathWithin({ root: rooms, candidate: context });
+  return Boolean(info);
 }
 
-async function createTask({ title, room, externalId }) {
-  const { repo, board } = await taskBoard();
-  await assertFileKanbanActive(repo);
+async function statusDirectory(repo, board, status) {
+  const directory = path.join(board, status);
+  await assertPathWithin({ root: board, candidate: directory });
+  const info = await assertDirectoryWithin({ root: repo, candidate: directory });
+  return { directory, exists: Boolean(info) };
+}
+
+const exclusiveWrite = constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | (constants.O_NOFOLLOW ?? 0);
+
+async function createTask(repo, { title, room, externalId }) {
+  const taskLocation = await taskBoard(repo);
+  const { board } = taskLocation;
   if (!title) throw new Error("create requires --title");
   const normalizedTitle = oneLine(title, "--title");
   if (!room || !(await roomExists(repo, room))) throw new Error(`unknown room: ${room || "(missing)"}`);
   const normalizedExternalId = externalId == null ? null : oneLine(externalId, "--external-id");
   if (normalizedExternalId) {
-    const duplicate = (await tasks()).find(
+    const duplicate = (await tasks(taskLocation)).find(
       (task) => task.external_id?.toLowerCase() === normalizedExternalId.toLowerCase(),
     );
     if (duplicate) {
@@ -128,7 +109,8 @@ async function createTask({ title, room, externalId }) {
     }
   }
   const id = `T-${dateStamp()}-${randomBytes(3).toString("hex")}-${slug(normalizedTitle)}`;
-  const destination = path.join(board, "backlog", `${id}.md`);
+  const { directory } = await statusDirectory(repo, board, "backlog");
+  const destination = path.join(directory, `${id}.md`);
   await assertPathWithin({ root: board, candidate: destination });
   await mkdir(path.dirname(destination), { recursive: true });
   const created = new Date().toISOString();
@@ -136,7 +118,7 @@ async function createTask({ title, room, externalId }) {
     ? `external_id: ${JSON.stringify(normalizedExternalId)}\n`
     : "";
   const body = `---\nid: ${id}\nroom: ${room}\n${externalIdField}created: ${created}\n---\n\n# Goal\n\n${normalizedTitle}\n\n## Acceptance\n\n- [ ] Define executable acceptance evidence.\n\n## Context\n\n## Owned files\n\n## Business-rule gaps\n\n## Log\n\n## Evidence\n`;
-  await writeFile(destination, body, { encoding: "utf8", flag: "wx" });
+  await writeFile(destination, body, { encoding: "utf8", flag: exclusiveWrite });
   return {
     ok: true,
     id,
@@ -146,25 +128,21 @@ async function createTask({ title, room, externalId }) {
   };
 }
 
-async function logTask({ title, text, room }) {
-  const { repo, board } = await taskBoard();
-  await assertFileKanbanActive(repo);
+async function logTask(repo, { title, text, room }) {
+  const { board } = await taskBoard(repo);
   if (!title) throw new Error("log requires --title");
   const normalizedTitle = oneLine(title, "--title");
   const normalizedText = oneLine(text, "--text");
   if (!room || !(await roomExists(repo, room))) throw new Error(`unknown room: ${room || "(missing)"}`);
   const id = `T-${dateStamp()}-${randomBytes(3).toString("hex")}-${slug(normalizedTitle)}`;
-  const destination = path.join(board, "done", `${id}.md`);
+  const { directory } = await statusDirectory(repo, board, "done");
+  const destination = path.join(directory, `${id}.md`);
   await assertPathWithin({ root: board, candidate: destination });
   await mkdir(path.dirname(destination), { recursive: true });
   const created = new Date().toISOString();
   const body = `---\nid: ${id}\nroom: ${room}\ncreated: ${created}\n---\n\n# Goal\n\n${normalizedTitle}\n\n## Log\n\n- ${created} quick path: ${normalizedText}\n\n## Evidence\n\nQuick path record; no acceptance criteria or evidence document.\n`;
   await writeFile(destination, body, { encoding: "utf8", flag: "wx" });
   return { ok: true, id, status: "done", file: path.relative(repo, destination) };
-}
-
-function frontmatter(content) {
-  return content.match(/^\uFEFF?---\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/)?.[1] ?? "";
 }
 
 function frontmatterField(front, field) {
@@ -182,11 +160,11 @@ function frontmatterString(front, field) {
   }
 }
 
-async function tasks() {
-  const { repo, board } = await taskBoard();
+async function tasks({ repo, board }, { targetId, includeCard = false } = {}) {
   const result = [];
   for (const status of statuses) {
-    const directory = path.join(board, status);
+    const { directory, exists: present } = await statusDirectory(repo, board, status);
+    if (!present) continue;
     const files = await readdir(directory).catch((error) => {
       if (error.code === "ENOENT") return [];
       throw error;
@@ -194,9 +172,16 @@ async function tasks() {
     for (const file of files) {
       if (!file.endsWith(".md")) continue;
       const full = path.join(directory, file);
-      const content = await readFile(full, "utf8");
-      const front = frontmatter(content);
-      const id = frontmatterField(front, "id") || path.basename(file, ".md");
+      const fileId = path.basename(file, ".md");
+      const card = await readSafeFile(repo, full).catch((error) => {
+        if (error.code === "AIHAUS_HARD_LINK" && targetId !== undefined && fileId !== targetId) return null;
+        throw error;
+      });
+      if (!card) continue;
+      const content = card.bytes.toString("utf8");
+      const header = content.match(/^\uFEFF?---\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/);
+      const front = header?.[1] ?? "";
+      const id = frontmatterField(front, "id") || fileId;
       const room = frontmatterField(front, "room");
       const externalId = frontmatterString(front, "external_id");
       const title = content.match(/^# Goal\s*\r?\n\s*\r?\n([^\r\n]+)/m)?.[1]?.trim() || id;
@@ -207,34 +192,43 @@ async function tasks() {
         ...(externalId ? { external_id: externalId } : {}),
         status,
         file: path.relative(repo, full),
+        ...(includeCard && (targetId === id || targetId === fileId) ? { content, info: card.info } : {}),
       });
     }
   }
   return result.sort((left, right) => left.id.localeCompare(right.id));
 }
 
-async function locateTask(id) {
+async function locateTask(repo, id, { includeCard = false } = {}) {
   if (!id) throw new Error("task ID is required");
-  const { repo, board } = await taskBoard();
-  const matches = (await tasks()).filter((task) => task.id === id || path.basename(task.file, ".md") === id);
+  const taskLocation = await taskBoard(repo);
+  const { board } = taskLocation;
+  const matches = (await tasks(taskLocation, { targetId: id, includeCard }))
+    .filter((task) => task.id === id || path.basename(task.file, ".md") === id);
   if (matches.length !== 1) throw new Error(`expected exactly one task for ${id}; found ${matches.length}`);
   const file = path.join(repo, matches[0].file);
   await assertPathWithin({ root: board, candidate: file });
-  return { repo, board, file, task: matches[0] };
+  const { content, info, ...task } = matches[0];
+  return { board, file, task, content, info };
 }
 
-async function moveTask(id, status) {
+async function readCard(repo, file) {
+  const card = await readSafeFile(repo, file);
+  if (!card) throw new Error("task file is missing: " + path.relative(repo, file));
+  return card.bytes.toString("utf8");
+}
+
+async function moveTask(repo, id, status) {
   if (!id) throw new Error("move requires a task ID");
   if (!statuses.includes(status)) throw new Error(`invalid status: ${status}`);
-  const { repo } = await taskBoard();
-  await assertFileKanbanActive(repo);
-  const { board, file: source, task } = await locateTask(id);
-  const destination = path.join(board, status, path.basename(source));
-  await assertPathWithin({ root: board, candidate: source });
+  const { board, file: source, task } = await locateTask(repo, id);
+  const { directory } = await statusDirectory(repo, board, status);
+  const destination = path.join(directory, path.basename(source));
+  await assertRegularFileWithin({ root: repo, candidate: source });
   await assertPathWithin({ root: board, candidate: destination });
   if (await exists(destination)) throw new Error(`destination already exists: ${path.relative(repo, destination)}`);
   if (statuses.indexOf(status) > statuses.indexOf(task.status)) {
-    const content = await readFile(source, "utf8");
+    const content = await readCard(repo, source);
     validateTransition(content, status);
     if (status === "done") await validateCompletion(content, repo);
   }
@@ -287,8 +281,11 @@ async function validateCompletion(content, repo) {
   if (artifacts.length !== 1) throw new Error("done requires one Artifact: <repository-relative.json> in Evidence");
   const artifact = artifacts[0][1].trim();
   if (path.isAbsolute(artifact)) throw new Error("Evidence Artifact must be repository-relative");
-  const checked = await assertPathWithin({ root: repo, candidate: path.join(repo, artifact) });
-  const document = JSON.parse((await readFile(checked.candidate, "utf8")).replace(/^\uFEFF/, ""));
+  const candidate = path.join(repo, artifact);
+  await assertPathWithin({ root: repo, candidate });
+  const evidence = await readSafeFile(repo, candidate, { maxBytes: 16 * 1024 * 1024 });
+  if (!evidence) throw new Error("Evidence Artifact is missing: " + artifact);
+  const document = JSON.parse(evidence.bytes.toString("utf8").replace(/^\uFEFF/, ""));
   const validation = validateEvidenceDocument(document);
   if (!validation.ok) throw new Error(`invalid completion evidence: ${validation.errors.join(", ")}`);
   if (document.verdict !== "PASS") throw new Error("done requires evidence verdict PASS");
@@ -298,16 +295,22 @@ async function validateCompletion(content, repo) {
   }
 }
 
-async function replaceFile(file, content) {
-  // Rename a sibling temp file over the task so hard links to the old inode stay unchanged.
-  const { mode } = await stat(file);
+async function replaceFile(repo, file, content, info) {
+  const current = await assertRegularFileWithin({ root: repo, candidate: file });
+  if (!sameFile(info, current)) throw new Error("task changed before replacement: " + path.relative(repo, file));
+
   const temporary = path.join(path.dirname(file), `.${path.basename(file)}.${randomBytes(6).toString("hex")}.tmp`);
+  const handle = await open(temporary, exclusiveWrite, 0o600);
   try {
-    await writeFile(temporary, content, { encoding: "utf8", flag: "wx", mode: 0o600 });
-    await chmod(temporary, mode & 0o7777);
+    try {
+      await handle.writeFile(content, "utf8");
+    } finally {
+      await handle.close();
+    }
+    await chmod(temporary, Number(info.mode) & 0o7777);
     await rename(temporary, file);
   } catch (error) {
-    if (error.code !== "EEXIST") await rm(temporary, { force: true });
+    await rm(temporary, { force: true });
     throw error;
   }
 }
@@ -318,13 +321,11 @@ function oneLine(value, field) {
   return normalized;
 }
 
-async function addQuestion(id, text) {
-  const { repo: rootRepo } = await taskBoard();
-  await assertFileKanbanActive(rootRepo);
-  const { repo, file, task } = await locateTask(id);
+async function addQuestion(repo, id, text) {
+  const { file, task, content: original, info } = await locateTask(repo, id, { includeCard: true });
   const question = oneLine(text, "--text");
   const questionId = `Q-${randomBytes(3).toString("hex")}`;
-  let content = await readFile(file, "utf8");
+  let content = original;
   const heading = "## Business-rule gaps";
   const marker = /^## Business-rule gaps[ \t]*\r?$/m;
   if (!marker.test(content)) content = `${content.trimEnd()}\n\n${heading}\n`;
@@ -335,18 +336,15 @@ async function addQuestion(id, text) {
   content = nextHeading < 0
     ? `${content.trimEnd()}${insertion}`
     : `${content.slice(0, nextHeading).trimEnd()}${insertion}\n${content.slice(nextHeading + 1)}`;
-  await replaceFile(file, content);
+  await replaceFile(repo, file, content, info);
   return { ok: true, id: task.id, question: questionId, file: path.relative(repo, file) };
 }
 
-async function answerQuestion(id, questionId, answerText, draftRuleText) {
-  const { repo: rootRepo } = await taskBoard();
-  await assertFileKanbanActive(rootRepo);
-  const { repo, file, task } = await locateTask(id);
+async function answerQuestion(repo, id, questionId, answerText, draftRuleText) {
+  const { file, task, content, info } = await locateTask(repo, id, { includeCard: true });
   const question = oneLine(questionId, "--question");
   const answer = oneLine(answerText, "--text");
   const draftRule = oneLine(draftRuleText, "--draft-rule");
-  const content = await readFile(file, "utf8");
   let start = content.indexOf(`### ${question}\n`);
   if (start < 0) start = content.indexOf(`### ${question}\r\n`);
   if (start < 0) throw new Error(`question not found: ${question}`);
@@ -357,7 +355,7 @@ async function answerQuestion(id, questionId, answerText, draftRuleText) {
   const answered = block
     .replace(/^Answer: pending(?=\r?$)/m, () => `Answer: ${answer}`)
     .replace(/^Draft rule: pending(?=\r?$)/m, () => `Draft rule: ${draftRule}`);
-  await replaceFile(file, `${content.slice(0, start)}${answered}${content.slice(end)}`);
+  await replaceFile(repo, file, `${content.slice(0, start)}${answered}${content.slice(end)}`, info);
   return { ok: true, id: task.id, question, draft_rule: draftRule, promoted: false, file: path.relative(repo, file) };
 }
 
@@ -405,21 +403,42 @@ async function main() {
   try {
     if (help) throw new Error(`unknown option: ${help}`);
     const options = parseArgs(args);
+    if (!["create", "log", "move", "question", "answer", "list"].includes(options.command)) {
+      throw new Error("unknown command: " + options.command);
+    }
+    const repo = await realpath(gitRoot());
+    const tracker = await resolveTaskTracker(repo);
+    const external = tracker.mode === "external";
+    if (external && options.command !== "list") {
+      const reason = tracker.provider
+        ? "external mode; provider: " + tracker.provider
+        : "Task authority: external";
+      throw new Error("file kanban is inactive (" + reason + "); use the accepted external tracker (" + tracker.source + ")");
+    }
     let result;
-    if (options.command === "create") result = await createTask(options);
-    else if (options.command === "log") result = await logTask(options);
-    else if (options.command === "move") result = await moveTask(options.positionals[0], options.positionals[1]);
-    else if (options.command === "question") result = await addQuestion(options.positionals[0], options.text);
+    if (options.command === "create") result = await createTask(repo, options);
+    else if (options.command === "log") result = await logTask(repo, options);
+    else if (options.command === "move") result = await moveTask(repo, options.positionals[0], options.positionals[1]);
+    else if (options.command === "question") result = await addQuestion(repo, options.positionals[0], options.text);
     else if (options.command === "answer") {
       result = await answerQuestion(
+        repo,
         options.positionals[0],
         options.question,
         options.text,
         options.draftRule,
       );
+    } else {
+      const board = await taskBoard(repo, { allowMissing: external });
+      result = { ok: true, tasks: board ? await tasks(board) : [] };
+      if (external) {
+        Object.assign(result, {
+          tracker,
+          legacyReadOnly: true,
+          notice: "The external tracker is the only active queue. File-kanban tasks are read-only history.",
+        });
+      }
     }
-    else if (options.command === "list") result = { ok: true, tasks: await tasks() };
-    else throw new Error(`unknown command: ${options.command}`);
     process.stdout.write(`${JSON.stringify(result, null, options.json ? 2 : 0)}\n`);
   } catch (error) {
     process.stderr.write(`${JSON.stringify({ ok: false, error: error.message, usage })}\n`);

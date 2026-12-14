@@ -1,6 +1,7 @@
 # Role: implementer
 
-Make the smallest coherent change that satisfies the accepted criteria.
+Dev is the alias for the canonical `implementer` role. Make the smallest
+coherent change that satisfies the accepted criteria.
 
 Read the task, relevant rule/decision context, and the assigned file scope.
 Preserve existing user changes, follow native repository patterns, and add or

@@ -57,6 +57,40 @@ whose evidence names its verdict receipt, as an artifact or in `detail`. An
 optional `commit` field on the document or a rung is unvalidated metadata: it
 does not prove the evidence applies to that commit.
 
+## Technical delivery history
+
+Every completed delivery requires one receipt in the project-owned, versionable
+`.aihaus/history/deliveries.jsonl` in either tracker mode. The designated writer
+appends the receipt before closing the delivery. Setup preserves this file and
+leaves it absent until the first append. Each
+append-only line uses `aihaus.delivery-history.v1` and includes `recorded_at`
+(ISO-8601), `task_id`, `summary`, `sha` (7–40 hex characters), `evidence`
+(references to actual checks or artifacts), `rollback`, `tracker_mode`, and
+`provider` (null for native or when the external provider comes from an
+unstructured legacy marker). Text fields are non-empty single lines without
+control or bidirectional characters. The task ID accepts up to 128 characters.
+Summary, evidence and rollback accept up to 2,000 characters each. The JSONL
+file must be UTF-8, with up to 32 KiB per line and 16 MiB total. Append validates
+existing records before adding a new one. Fix validation errors before retrying.
+
+```sh
+node .aihaus/tools/history.mjs append --task-id TASK-42 --summary "Validate intake" --sha 0123456 --evidence "node --test (exit 0)" --rollback "Revert 0123456"
+node .aihaus/tools/history.mjs list --task-id TASK-42 --json
+node .aihaus/tools/history.mjs validate --json
+```
+
+Append uses the repository tracker by default. Pass `--tracker-mode` and
+`--provider` to describe a delivery recorded under a different tracker.
+`validate --file <repo-relative-path>` checks an alternate JSONL file.
+If an append is interrupted or reports a lock cleanup warning, verify that no
+writer is running and validate the ledger before removing a stale
+`deliveries.jsonl.lock`. Recover any incomplete final record while preserving
+earlier records. Before retrying, run
+`node .aihaus/tools/history.mjs list --task-id <id> --json` and check whether
+the intended receipt is already present. Retry only if it is absent.
+Acceptance, reviewer receipts and proof follow the evidence contract above.
+Keep credential values out of the record.
+
 ## Completing a file task
 
 Use checked, unique `- [x] criterion text` items in `## Acceptance`. In

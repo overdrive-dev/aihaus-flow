@@ -174,7 +174,9 @@ installed entry points are:
 | `.aihaus/THIRD-PARTY-NOTICES.md` | Third-party attribution and license notices | Package-owned; refreshed only when different or with `--force` |
 | `.aihaus/VERSION` | Installed package version | Package-owned; refreshed only when different or with `--force` |
 | `.aihaus/memory/project/` | Project rules, decisions, knowledge, and procedures | Project-owned and preserved |
-| `.aihaus/memory/kanban/` | File-based task history | Project-owned and preserved |
+| `.aihaus/memory/kanban/` | Native task queue or historical records in external mode | Project-owned and preserved |
+| `.aihaus/config.json` | Optional task tracker (`task_tracker` or `gestor_tarefas`) | Project-owned and preserved |
+| `.aihaus/history/deliveries.jsonl` | Append-only receipts required for completed deliveries | Created on first append and preserved by setup |
 | `AGENTS.md` | Shared router that Codex and Claude Code both read | Only the bounded aihaus block is managed |
 | `CLAUDE.md` | Only when the repository also has a `CLAUDE.md` with your own text, a `.claude/CLAUDE.md`, or a `CLAUDE.local.md`: Claude then reads those instead of `AGENTS.md`, so an `@AGENTS.md` import is added | Only the bounded aihaus block is managed; a `CLAUDE.md` holding only that block is removed when no longer needed |
 | `.claude/skills/aih-refresh/SKILL.md`, `.agents/skills/aih-refresh/SKILL.md` | Thin host-native wrappers around the portable bootstrap | Refreshed only when the aihaus ownership marker is present; otherwise preserved and reported as a conflict |
@@ -548,6 +550,9 @@ so worktrees and clones do not silently miss it. When an accepted project
 decision records `Task authority: external` in `decisions.md` or
 `procedures.md`, setup skips recreating empty `memory/kanban/*` folders and
 `task.mjs` rejects write commands so agents cannot create shadow file tasks.
+The candidate adds explicit `task_tracker` or `gestor_tarefas` configuration
+in `.aihaus/config.json`. An explicit selection takes precedence over the
+legacy marker. See the [candidate compatibility and rollback notes](docs/v1.19.0-compatibility.md).
 
 ## Install from source
 
@@ -570,6 +575,11 @@ A source checkout without the matching release tag reports
 GitHub Release command remains the recommended customer path.
 
 ## Evidence and safety
+
+Tech Lead and Dev are aliases for the canonical `.aihaus/roles/orchestrator.md`
+and `.aihaus/roles/implementer.md` paths. The Tech Lead refines the scope in
+read-only mode before implementation starts and routes blocking decisions
+through the harness.
 
 aihaus expects executable completion criteria to be supported by tool- or
 CI-produced evidence with exit code 0. Evidence documents can be checked with:
