@@ -3,7 +3,7 @@
 ## Product boundary
 
 aihaus is a downloadable GitHub package for repository-local agent guidance,
-durable project memory, deterministic checks, and Markdown file tasks. It is
+durable project memory, deterministic checks, and a choice of task queue. It is
 not a website or hosted control plane.
 
 The repository has two boundaries:
@@ -25,7 +25,8 @@ Prompts and hooks are never a security sandbox.
 ## Information loading
 
 `MAP.md` selects one room and the minimum contracts for a task. Roles describe
-responsibility; rooms describe work. Specialist heuristics such as security,
+responsibility; rooms describe work. Tech Lead and Dev are aliases for
+`roles/orchestrator.md` and `roles/implementer.md`. Specialist heuristics such as security,
 migration, integration, complexity, and goal-backward verification are loaded
 as review lenses instead of permanent agent identities.
 
@@ -107,12 +108,21 @@ runbooks into topic pages under `.aihaus/memory/project/` indexed in
 `README.md`. Conflicting business decisions stay unresolved until an
 authoritative source or owner resolves them.
 
-Project Markdown and task files are authoritative. `.aihaus/state/` contains
-only rebuildable discovery and tool state. Deleting generated state must not
-erase rules, decisions, knowledge, or task history. Task status is the Markdown
-file's folder under `.aihaus/memory/kanban/`, unless an accepted project decision
-names an external tracker as task authority (`Task authority: external` disables
-`task.mjs` writes and empty kanban folder creation; see Delegation below).
+Project Markdown records accepted rules and decisions. `.aihaus/state/` contains
+only rebuildable discovery and tool state. Project-owned `.aihaus/config.json`
+can select the native file queue or a named external tracker through
+`task_tracker` or its alias `gestor_tarefas`. Without an explicit selection,
+the active legacy marker `Task authority: external` takes precedence over the
+native default. Native status comes from the Markdown file's folder in
+`.aihaus/memory/kanban/`. External status belongs to the external queue. Setup
+preserves any legacy file tasks and `task.mjs list` exposes them as read-only
+history.
+
+The optional `.aihaus/history/deliveries.jsonl` ledger adds one structured
+technical receipt per delivery with `history.mjs append`. Its entries capture
+the task ID, SHA, summary, evidence, rollback, timestamp and tracker context.
+It works independently of either queue. Setup preserves it with the other
+project-owned files. See the [candidate compatibility and rollback notes](v1.19.0-compatibility.md).
 
 A transition to done requires a valid PASS evidence document inside the
 repository that covers exactly the checked acceptance criteria and resolved
@@ -131,7 +141,10 @@ planner returns its plan to the orchestrator, which dispatches executors and
 receives their deliveries, so planning adds no coordination level. The
 delegation rules are in `.aihaus/contracts/harness.md` (Context check and
 resumption, Delegation, Execution); the start/resume loop is in
-`roles/orchestrator.md`.
+`roles/orchestrator.md`. The Tech Lead refines the relevant code and `.aihaus/`
+in read-only mode before opening a worktree. Material product gaps go to
+Peneira 1. Owner-controlled decisions go to Peneira 2. Anti-Chute pauses
+only affected work until the applicable decision is settled.
 
 Projects own their delegation data in project memory (`procedures.md`):
 "Assignments" holds routes, named profiles, and the default role and profile
@@ -147,7 +160,8 @@ The agent chooses how to carry out each request: alone, with a planner and
 executors, in parallel, or through a host workflow engine. Package rules fix
 only what that choice must not lose. A behavior change gets a judgment pass in
 a separate context, and only the user can skip it. Assumed decisions that
-change observable behavior are recorded on the task, checked by the reviewer,
+change observable behavior are limited to minor, reversible ambiguities with a
+reasonable reading outside Peneira 2. They are recorded on the task, checked by the reviewer,
 and reported with the result, without stopping the work, because a
 requirement resolved silently passes its own tests. A spec that drives
 executors is reviewed before dispatch, because a spec error reaches every

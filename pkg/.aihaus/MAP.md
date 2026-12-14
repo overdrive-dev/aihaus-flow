@@ -15,14 +15,18 @@ workflow, role, or ledger.
 
 Load `conventions.md` whenever files or durable memory may change. Select one
 primary role from `roles/`: orchestrator, planner, implementer, researcher,
-reviewer, or verifier. Roles describe responsibility; rooms describe the work.
+reviewer, or verifier. `Tech Lead` names `orchestrator`; `Dev` names `implementer`.
+Roles describe responsibility; rooms describe the work.
 
 Follow the harness context check before substantive work and on resumption.
 `memory/project/README.md` maps questions to memory pages; retrieve only relevant
 entries and verify their cited sources. The current task carries scope,
-rule/decision references, gaps, and evidence: a Markdown file in
-`memory/kanban/`, or the external tracker item when an accepted decision makes
-that tracker the task authority.
+rule/decision references, gaps, and evidence. Resolve its queue using
+`.aihaus/config.json` (`task_tracker` or `gestor_tarefas`), then the legacy
+`Task authority: external` marker, then the native `memory/kanban/` default.
+In external mode, the task lives in the external tracker.
+See the harness for the config contract and `contracts/evidence.md` for the
+append-only delivery history in `.aihaus/history/deliveries.jsonl`.
 
 Project routes, assignments, profiles, and permissions live in project memory,
 not in package-owned files (see conventions.md). When the project defines them,

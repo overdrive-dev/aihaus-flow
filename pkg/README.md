@@ -32,7 +32,11 @@ It installs the portable core from `pkg/.aihaus/` plus package version metadata:
 - six roles and three task rooms;
 - harness, evidence, adversarial-review, and ops-safety contracts;
 - deterministic tools;
-- missing project-memory and file-kanban seeds.
+- missing project-memory seeds and file-kanban seeds when the tracker is native.
+
+Use `.aihaus/config.json` to select the task tracker. The setup report exposes
+`taskTracker`. External mode preserves existing kanban files as read-only
+history. See `.aihaus/contracts/harness.md` for settings and precedence.
 - thin repository-local initialization skills for Claude Code and Codex.
 
 Package-owned surfaces are compared by content and only missing or different

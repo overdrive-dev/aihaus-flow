@@ -5,6 +5,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { access, chmod, lstat, mkdir, readdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { assertPathWithin } from "./path-safety.mjs";
+import { resolveTaskTracker } from "./tracker-config.mjs";
 
 const minimumNodeMajor = 22;
 const packetRelative = ".aihaus/state/bootstrap/discovery.json";
@@ -764,7 +765,7 @@ async function staleClaimsFor(repository, packet) {
   return claims;
 }
 
-async function discover(repository) {
+async function discover(repository, taskTracker) {
   const warnings = [];
   const commit = git(repository, ["rev-parse", "--verify", "HEAD"], true)?.trim() || null;
   const branch = git(repository, ["branch", "--show-current"], true)?.trim() || null;
@@ -875,6 +876,7 @@ async function discover(repository) {
 
   const packet = {
     schema: "aihaus.bootstrap.discovery.v1",
+    taskTracker,
     repository: {
       root: repository,
       name: path.basename(repository),
@@ -941,6 +943,7 @@ function baseResult(repository, mode, packet, warnings, state) {
     ok: true,
     repo: repository,
     mode,
+    taskTracker: packet.taskTracker,
     commit: packet.repository.commit,
     created: [],
     updated: [],
@@ -983,7 +986,8 @@ async function replaceFile(file, content) {
 async function execute(options) {
   assertNodeRuntime();
   const repository = await repositoryRoot(options.repo);
-  const { packet, warnings } = await discover(repository);
+  const taskTracker = await resolveTaskTracker(repository);
+  const { packet, warnings } = await discover(repository, taskTracker);
   const state = await packetState(repository, packet);
   const mode = options.status ? "status" : options.dryRun ? "dry-run" : "apply";
   const result = baseResult(repository, mode, packet, warnings, state);
@@ -991,6 +995,7 @@ async function execute(options) {
   if (options.status) {
     result.packet.action = state.present ? state.same ? "unchanged" : "stale" : "missing";
     result.status = {
+      taskTracker,
       discoveryInitialized: state.present,
       initialized: state.present && packet.readiness.memoryReadiness === "ready",
       readyForSynthesis: packet.readiness.readyForSynthesis,

@@ -55,3 +55,33 @@ export async function assertPathWithin({ root, candidate, allowRoot = false }) {
 
   return { root: resolvedRoot, candidate: resolvedCandidate };
 }
+
+export async function assertRegularFileWithin({ root, candidate }) {
+  const relative = path.relative(root, candidate);
+  const parts = relative.split(path.sep);
+  if (!relative || parts[0] === ".." || path.isAbsolute(relative)) {
+    throw new Error("refusing operation outside allowed root");
+  }
+
+  let current = root;
+  let info;
+  for (const [index, part] of parts.entries()) {
+    current = path.join(current, part);
+    info = await lstat(current).catch((error) => {
+      if (error.code === "ENOENT") return null;
+      throw error;
+    });
+    if (!info) break;
+    const label = path.relative(root, current);
+    if (info.isSymbolicLink()) throw new Error("refusing symbolic link: " + label);
+    if (index === parts.length - 1) {
+      if (!info.isFile()) throw new Error("expected a regular file: " + label);
+      if (info.nlink !== 1) throw new Error("refusing hard-linked file: " + label);
+    } else if (!info.isDirectory()) {
+      throw new Error("expected a directory: " + label);
+    }
+  }
+
+  await assertPathWithin({ root, candidate });
+  return info;
+}

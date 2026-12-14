@@ -6,7 +6,7 @@ import { cp, lstat, mkdir, readFile, readdir, realpath, rm, rmdir, writeFile } f
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { assertPathWithin } from "./.aihaus/tools/path-safety.mjs";
-import { hasExternalTaskAuthority } from "./.aihaus/tools/task.mjs";
+import { resolveTaskTracker } from "./.aihaus/tools/tracker-config.mjs";
 
 const packageRoot = path.dirname(fileURLToPath(import.meta.url));
 const sourceCheckoutRoot = path.resolve(packageRoot, "..");
@@ -39,6 +39,8 @@ const requiredSurface = [
   ".aihaus/roles/orchestrator.md",
   ".aihaus/rooms/feature/CONTEXT.md",
   ".aihaus/tools/refresh.mjs",
+  ".aihaus/tools/history.mjs",
+  ".aihaus/tools/tracker-config.mjs",
 ];
 const memoryFiles = [
   "project/README.md",
@@ -395,11 +397,11 @@ function findGitIgnoredPaths(repositoryRoot, relatives) {
   return new Set(result.stdout.split("\0").filter(Boolean).map((entry) => entry.replaceAll("\\", "/")));
 }
 
-async function verifyInstalledSurface(repositoryRoot, expectedDirectories = requiredDirectories) {
+async function verifyInstalledSurface(repositoryRoot, expectedDirectories, expectedMemory) {
   const missing = [];
   const required = [
     ...requiredSurface,
-    ...memoryFiles.map((file) => `.aihaus/memory/${file}`),
+    ...expectedMemory.map((file) => `.aihaus/memory/${file}`),
     ...expectedDirectories,
   ];
   for (const relative of required) {
@@ -531,6 +533,10 @@ async function install(target, { check = false, force = false, cachedPreflight =
     git: gitVersion(),
   };
   const repositoryRoot = await assertRepositoryRoot(path.resolve(target));
+  const taskTracker = await resolveTaskTracker(repositoryRoot);
+  const external = taskTracker.mode === "external";
+  const expectedMemory = external ? memoryFiles.filter((file) => file !== "kanban/README.md") : memoryFiles;
+  const expectedDirectories = external ? [".aihaus/state"] : requiredDirectories;
   const destinationRoot = path.join(repositoryRoot, ".aihaus");
   await assertPathWithin({ root: repositoryRoot, candidate: destinationRoot });
   const destinationKind = await entryKind(destinationRoot);
@@ -581,7 +587,10 @@ async function install(target, { check = false, force = false, cachedPreflight =
   const seeded = [];
   const wouldSeed = [];
   const preserved = [];
-  for (const relative of memoryFiles) {
+  if (external && await entryKind(path.join(destinationRoot, "memory/kanban/README.md")) === "file") {
+    preserved.push("memory/kanban/README.md");
+  }
+  for (const relative of expectedMemory) {
     const source = path.join(sourceRoot, "memory", relative);
     const destination = path.join(destinationRoot, "memory", relative);
     await assertPathWithin({ root: destinationRoot, candidate: destination });
@@ -602,8 +611,6 @@ async function install(target, { check = false, force = false, cachedPreflight =
       preserved.push(`memory/${relative}`);
     }
   }
-  const externalTaskAuthority = await hasExternalTaskAuthority(repositoryRoot);
-  const expectedDirectories = externalTaskAuthority ? [".aihaus/state"] : requiredDirectories;
   const missingDirectories = [];
   for (const relative of expectedDirectories) {
     const destination = path.join(repositoryRoot, relative);
@@ -717,7 +724,7 @@ async function install(target, { check = false, force = false, cachedPreflight =
     retiredCleanup.length > 0 ||
     adapterChanges ||
     hostChanges;
-  const verification = await verifyInstalledSurface(repositoryRoot, expectedDirectories);
+  const verification = await verifyInstalledSurface(repositoryRoot, expectedDirectories, expectedMemory);
   if (!check && !verification.ok) {
     throw new Error(`installed surface verification failed: ${verification.missing.join(", ")}`);
   }
@@ -731,6 +738,7 @@ async function install(target, { check = false, force = false, cachedPreflight =
     target: repositoryRoot,
     preflight,
     source,
+    taskTracker,
     installed,
     created: check ? [] : plannedCreated,
     refreshed: check ? [] : plannedRefreshed,

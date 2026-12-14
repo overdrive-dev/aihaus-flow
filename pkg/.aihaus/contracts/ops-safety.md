@@ -9,6 +9,12 @@ Read-only/local work may proceed when the repository contract covers it.
 Staging, production, destructive, or secret-touching actions require explicit
 human approval and the appropriate external containment.
 
+P0.2 gives exclusive responsibility to the Tech Lead (`orchestrator`) for
+creating and removing task worktrees, branches, and disposable containers. Keep
+resources outside the task and unmerged work intact. Check task ownership and
+integration before deleting resources, and apply the approval rules above.
+Administrative roles such as Scrum Master only close administrative records.
+
 `tools/online-action-gate.mjs` blocks recognized promotion commands (including
 `git push` and `gh pr merge`) outside a fresh active flow when a host adapter
 invokes it. The orchestrator or designated writer creates

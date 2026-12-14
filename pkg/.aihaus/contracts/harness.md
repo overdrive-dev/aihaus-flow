@@ -22,6 +22,25 @@ justifies batching, an authorized orchestrator may integrate multiple
 individually reviewed commits together in a batch branch or PR after proving
 each commit's patch equivalence on its owned files.
 
+## Read-only refinement and decision gates
+
+The Tech Lead (`orchestrator`) inspects the relevant code and `.aihaus/` in
+read-only mode before creating a worktree or coding. Record the proposed
+scope, acceptance criteria, and material gaps against their sources.
+
+- **Peneira 1 (PO / Product).** Resolve material gaps in product behavior, UX,
+  business rules, and acceptance criteria with the Product Owner.
+- **Peneira 2 (Owner / Stakeholder).** Follow project governance for security,
+  authority and permissions, spending, credentials, critical infrastructure,
+  or migrations that risk downtime or data loss.
+
+A blocking refinement question keeps the affected task from opening a
+worktree or starting code until its gate records a decision. During execution,
+**Anti-Chute (No-Guessing)** pauses only the affected work on a material surprise
+or blocking doubt until the applicable gate decides. Continue independent,
+authorized work. The Dev (`implementer`) hands the gap and evidence to the Tech
+Lead for routing. The Working style rules below cover minor assumed decisions.
+
 ## Context check and resumption
 
 At task start, after compaction or handoff, and when the branch or relevant
@@ -127,8 +146,9 @@ who reviewed, and the profile used.
   mechanical release files changed) still does.
 - Assumed decisions. A requirement resolved silently passes its own tests, and
   a spec spreads that choice to every executor, so assumed decisions are
-  written down; they are not a stop. Record on the task each decision assumed
-  on an ambiguous requirement that changes behavior users or callers can
+  written down; they are not a stop. Use them only for minor, reversible
+  ambiguities with a reasonable reading outside Peneira 2. Record on the task
+  each decision assumed on an ambiguous requirement that changes behavior users or callers can
   observe, including ambiguities a spec review reports as unlisted, and
   continue. Technical mechanics follow `conventions.md` and are not listed.
   Every judgment pass's brief includes the list, the reviewer checks each
@@ -167,13 +187,29 @@ rely on summaries and `tools/scope-check.mjs`.
 
 ## Execution
 
-Keep task status in its kanban folder unless an accepted project decision names
-an external tracker as task authority. That decision states where the task,
-acceptance criteria, status writer, business-rule questions, and evidence live;
-recording `Task authority: external` in `memory/project/decisions.md` (or
-`procedures.md`) deactivates `tools/task.mjs` write commands and stops setup
-from recreating or requiring empty kanban folders, while the evidence contract
-still applies.
+Resolve the active task queue in this order:
+
+1. Project-owned `.aihaus/config.json` with `task_tracker` or the alias
+   `gestor_tarefas`. Use `{"mode":"native"}` for the file kanban or
+   `{"mode":"external","provider":"linear"}` for an external queue. Provider IDs
+   match `/^[a-z0-9][a-z0-9._-]{0,63}$/i`; native accepts an omitted or null
+   provider. Both keys may be present if they resolve to the same values.
+2. An active `Task authority: external` marker in `memory/project/decisions.md`
+   or `procedures.md`, in that order. Its source identifies the legacy decision;
+   the provider is null because the marker has no structured provider field.
+3. Native file kanban under `.aihaus/memory/kanban/`.
+
+A malformed config fails with exit code 2. Setup preserves the project config
+and never seeds one. Setup and refresh expose `taskTracker` with mode, provider
+and source. External mode deactivates `tools/task.mjs` write commands. Setup
+skips seeding and requiring kanban directories and its README. `task.mjs list`
+reports existing Markdown tasks as read-only history in external mode.
+Record the authoritative external task location, acceptance criteria, status
+writer, business-rule questions and evidence in an accepted project decision.
+
+The designated writer can append a delivery receipt in
+`.aihaus/history/deliveries.jsonl` using `tools/history.mjs` in either mode.
+See `evidence.md` for fields and verification.
 
 The orchestrator or a designated intake worktree is the single writer for task
 ingestion, status transitions, and shared memory promotion. Implementers own
@@ -196,6 +232,11 @@ or untracked files fail the check instead of being silently included. Handoffs
 of committed work pass `--base` with the commit the branch started from.
 
 ## Safety
+
+P0.2 assigns creation and removal of task worktrees, branches, and disposable
+containers exclusively to the Tech Lead (`orchestrator`). Preserve resources
+outside the task and unmerged work. Administrative roles such as Scrum Master
+only close administrative records. See `ops-safety.md` for the safety checks.
 
 Classify operational actions with `ops-safety.md`. Production, destructive, or
 secret-touching work requires explicit approval and external containment.

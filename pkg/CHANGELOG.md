@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased (v1.19.0 candidate)
+
+- Select the native or external task queue in project-owned `.aihaus/config.json`.
+  The legacy external authority marker still works as a fallback. The external
+  queue leaves old Markdown tasks available for read-only lookup.
+- Record append-only technical deliveries with `history.mjs` in either mode.
+- Refine tasks read-only before opening a worktree, route blocking decisions
+  to Product or Owner, and apply Anti-Chute during implementation.
+- Use Tech Lead and Dev as aliases for the existing role files. P0.2 assigns
+  task resource creation and cleanup to the Tech Lead.
+- See the [v1.19.0 candidate compatibility and rollback notes](https://github.com/overdrive-dev/aihaus-flow/blob/main/docs/v1.19.0-compatibility.md)
+  for migration from 1.17.x or 1.18.x and the six-environment matrix.
+
 ## 1.18.0 - 2026-12-02
 
 Field-scale speed, Windows/worktree resilience, and external-tracker enforcement.

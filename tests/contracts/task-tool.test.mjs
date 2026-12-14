@@ -478,7 +478,13 @@ test("Task authority: external blocks write commands while keeping list read-onl
     "# Decisions\n\n## ADR-LINEAR-ONLY\n\n- **Status:** accepted\n- **Task authority:** external (Linear)\n",
     "utf8",
   );
-  assert.deepEqual(JSON.parse(run(process.execPath, [tool, "list", "--json"], temp).stdout), { ok: true, tasks: [] });
+  assert.deepEqual(JSON.parse(run(process.execPath, [tool, "list", "--json"], temp).stdout), {
+    ok: true,
+    tasks: [],
+    tracker: { mode: "external", provider: null, source: ".aihaus/memory/project/decisions.md" },
+    legacyReadOnly: true,
+    notice: "The external tracker is the only active queue. File-kanban tasks are read-only history.",
+  });
   for (const args of [
     ["create", "--title", "Shadow task", "--room", "feature"],
     ["log", "--title", "Quick edit", "--text", "src/a.mjs; node --test: exit 0"],

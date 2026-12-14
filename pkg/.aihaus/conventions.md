@@ -6,10 +6,13 @@
   expired one-off exceptions, and split overgrown runbooks (>250 lines) into
   focused topic pages under `.aihaus/memory/project/` indexed in `README.md`.
 - `.aihaus/state/` and caches are generated, ignored, and safely rebuildable.
-- A task's status is its kanban folder, unless an accepted external tracker is the
-  task authority (`Task authority: external` in `decisions.md` or `procedures.md`
-  deactivates `tools/task.mjs` writes and empty kanban directories); do not
-  duplicate status in frontmatter.
+- `.aihaus/config.json` is optional and project-owned. An explicit `task_tracker`
+  (or `gestor_tarefas`) takes precedence over the legacy `Task authority: external`
+  marker and the native default. In native mode the folder determines task
+  status. In external mode the external tracker owns status. Avoid duplicate status.
+- `.aihaus/history/deliveries.jsonl` is versionable, project-owned delivery
+  history. Append with `tools/history.mjs`; keep earlier lines intact and store
+  acceptance evidence separately under `contracts/evidence.md`.
 - One active implementation task owns one worktree, branch, and reviewable change.
   Backend, frontend, migrations, and tests for the same outcome stay together;
   unrelated outcomes use separate worktrees. When full-suite cost justifies
@@ -22,10 +25,11 @@
   status transitions.
 - One writer owns each shared memory file or task transition at a time.
 - Parallel writers must own disjoint file sets; shared files merge sequentially.
-- Business-visible ambiguity that a reasonable reading resolves is an assumed
-  decision: record it on the task and continue (harness, Working style). A
-  missing business rule that materially changes the outcome is a rule gap: ask
-  once and record the answer.
+- A minor, reversible ambiguity with a reasonable reading outside Peneira 2
+  is an assumed decision: record it on the task and continue (harness, Working
+  style). A missing business rule that materially changes the outcome is a rule
+  gap. Route material gaps through Peneira 1 or Peneira 2 and record the
+  decision before affected work begins or resumes.
 - Technical mechanics follow repository conventions without option menus.
 - Code changes take the first option that fully works: skip what nobody asked
   for and name it in the report; reuse what the repository already has, the
