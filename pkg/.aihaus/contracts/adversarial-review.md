@@ -38,32 +38,40 @@ findings is `ship`.
 | Severity | Finding | Verdict |
 | --- | --- | --- |
 | `[P0]` | Critical defect, security breach, or data loss or corruption. Never accepts a waiver. | `blocked` (`fail`) |
-| `[P1]` | Real defect affecting a normal user or operator flow and caused by the new diff, or a confirmed security or data integrity exception below. | `blocked` (`fail`) |
+| `[P1]` | Real defect affecting a normal user or operator flow and caused by the new diff, or a confirmed security or data integrity finding introduced, exposed, or aggravated by the diff as defined below. | `blocked` (`fail`) |
 | `[P2]` | Non-blocking edge case or pre-existing debt outside the diff. | `ship-with-changes` (`pass_with_notes`) |
 | `[P3]` | Minor suggestion or nit, such as a style or clarity improvement. | `ship-with-changes` (`pass_with_notes`) |
 
 **Anti-inflation.** Require real impact in a normal user or operator flow
-caused by the new diff for `[P1]`. An unlikely compound accidental scenario,
-a typing or paste edge case, residual rounding, a minor UI label, and
-pre-existing debt outside the diff are `[P2]`, never `[P1]`, unless the
-security or data integrity exception applies.
+caused by the new diff for `[P1]`, except for security and data integrity
+findings introduced, exposed, or aggravated by the diff. An unlikely compound
+accidental scenario, a typing or paste edge case, residual rounding, a minor UI
+label, and pre-existing debt outside the diff are `[P2]`, never `[P1]`, unless
+the security or data integrity exception applies.
 
 **Security and data integrity exception.** A confirmed vulnerability involving
 secrets, PII, cross-tenant leakage, auth bypass, RLS bypass, webhook bypass,
 permission bypass, injection, SSRF, or deliberate exploitation (a
 `security/threat path`), or any real data corruption, is always a blocking
-`[P0]` or `[P1]`, never downgraded to `[P2]`.
+`[P0]` or `[P1]` when introduced, exposed, or aggravated by the diff. Never
+downgrade such a finding to `[P2]`.
 
 Apply the **3-line Reality Test** before issuing any `blocked` verdict:
 
-1. Give a concrete user or operator scenario or threat path caused by the diff.
+1. Give a concrete user or operator scenario or threat path showing what the
+   diff introduces, exposes, or aggravates.
 2. Describe the concrete failure or harm with reproduction steps or `path:line` evidence.
 3. Explain why it cannot safely ship as a `[P2]` follow-up.
 
 For a confirmed security or data integrity exception, identify the candidate
-path that exposes the risk and document the diff's effect on that path.
-The exception still blocks when the underlying vulnerability or corruption
-predates the diff.
+path that exposes the risk and document the diff's effect on that path. An
+underlying weakness that predates the diff still blocks if the diff exposes it
+through a new path, broadens its reach, or aggravates it.
+
+For a pre-existing vulnerability or data integrity defect in untouched code
+that the diff does not introduce, expose, or aggravate, emit the backlog line
+below for priority follow-up. Let independent delivery proceed with
+`ship-with-changes` (`pass_with_notes`) when no other finding blocks it.
 
 For each `[P2]` or `[P3]` finding, let delivery proceed and emit one line:
 
