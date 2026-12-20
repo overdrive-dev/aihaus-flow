@@ -159,27 +159,43 @@ who reviewed, and the profile used.
   returns the spec as `roles/planner.md` describes; the orchestrator saves it,
   and the task links it by path and revision. Before any dispatch, a judgment
   pass reviews the spec; its findings return to the planner in a fresh context,
-  at most two cycles. Executors (profile executor model) implement the packets
-  in parallel, each in its own files, running their own tests. After all
-  packets, the orchestrator runs the full deterministic suite and allows one
-  rework from its output; a final judgment pass then reviews the candidate SHA.
-  Past either limit, the affected work pauses.
+  at most two cycles of pre-code spec review. If the spec still does not pass
+  after two cycles, the affected work pauses and the orchestrator escalates the
+  ambiguity to the owner of that decision. Executors (profile executor model)
+  implement the packets in parallel, each in its own files, running their own
+  tests. After all packets, the orchestrator runs the full deterministic suite
+  and allows one rework from its output; a final judgment pass then reviews the
+  candidate SHA. Further corrections follow the review-fix rules below.
 - Review fixes run in a fresh context (an executor or a new session briefed with
   the candidate diff and the findings), never by resuming the authoring session;
   continuing the author's conversation, by message or as a fork, counts as
   resuming. A purely mechanical one-line fix with no new logic may be applied by
   the orchestrator with affected checks rerun and a diff recheck. A fix and its
   recheck may run in the same host run. A spec amended after its review, by
-  anyone, needs a new spec review within the same cycle limit. Spec and fix
-  cycles recorded on the task count across runs against their limits
-  (`roles/orchestrator.md` step 8): the session passes them into each run, the
-  designated writer records each new cycle, and past a limit the affected work
-  pauses until the user directs otherwise. Spec reviews, their verdict receipts,
-  and rechecks follow `adversarial-review.md`.
+  anyone, needs a new spec review within the same cycle limit. The designated
+  writer records spec and correction cycles separately on the task and carries
+  each count across runs. Spec reviews, their verdict receipts, and rechecks
+  follow `adversarial-review.md`.
+- Post-review corrections. Review, QA, and security rejection counts never
+  pause correction work, even after three or more consecutive rejections.
+  From Cycle 2 onward, continue in Delta-Only scope until the candidate passes.
+  `[P2]` and `[P3]` findings never block delivery or open a correction cycle.
+- From Cycle 3 onward, take any remaining non-`[P0]` blocker outside
+  owner-reserved matters / Peneira 2 to the PO in one focused turn while
+  authorized work continues. The PO decides whether to fix an unequivocal
+  defect in normal use now or approve promotion with notes through a waiver.
+  Record a waiver for the candidate SHA in the project's accepted decision record
+  with `decision_ref` and `follow_up_ref`. A waiver never covers `[P0]` or
+  owner-reserved matters / Peneira 2 and never grants merge permission or
+  operational authorization.
+- At closeout, forward every `Backlog sugerido: [título curto | severidade/origem | arquivo/recurso | risco]`
+  line to the PO for tracking in the project backlog. Use only a path or resource
+  to identify the location and omit secret values and PII.
 - End to end. A task runs to completion and stops only for a business-rule
-  question, a reached limit, a pause under `roles/orchestrator.md` step 8 or
-  `ops-safety.md`, a step that outlasts the host's agent limits, or before the
-  first remote write without authorization.
+  question under Anti-Chute, the pre-code spec review limit, owner-reserved
+  matters / Peneira 2, an `ops-safety.md` stop, missing authorization or
+  containment, or before the first remote write without authorization.
+  Continue independent authorized work.
 
 Keep orchestration thin: dispatch executors directly, one subagent, CLI run, or
 host workflow agent per packet or outcome; run the deterministic checks; and
