@@ -1,5 +1,8 @@
 # Room: bugfix
 
+Use the Two Reads Rule: read this room, then the selected role. Follow only
+the applicable Inputs to contract sections and open named task sources as needed.
+
 Use when observed behavior contradicts the intended contract.
 
 ## Load

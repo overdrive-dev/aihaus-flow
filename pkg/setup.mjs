@@ -2,20 +2,22 @@
 
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { cp, lstat, mkdir, readFile, readdir, realpath, rm, rmdir, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readFile, readdir, realpath, rm, rmdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { manifestPath, versionPath, queueDirectories, queueRoot, templates,
+import { manifestPath, versionPath, queueDirectories, queueRoot, templates, projectOwned,
   installationManifest, readInstallationManifest, readInstalledVersion } from "./.aihaus/tools/install-manifest.mjs";
 import { assertDirectoryWithin, assertPathWithin, assertRegularFileWithin,
   readSafeFile, replaceSafeFile } from "./.aihaus/tools/path-safety.mjs";
+import { markdownLines } from "./.aihaus/tools/icm-verify.mjs";
 import { resolveTaskTracker } from "./.aihaus/tools/tracker-config.mjs";
 
 const packageRoot = path.dirname(fileURLToPath(import.meta.url));
 const sourceCheckoutRoot = path.resolve(packageRoot, "..");
 const sourceRoot = path.join(packageRoot, ".aihaus");
-const managedDirectories = ["roles", "rooms", "contracts", "tools", "artifacts"];
+const managedDirectories = ["roles", "rooms", "contracts", "tools", "artifacts", "guides"];
 const managedFiles = ["MAP.md", "conventions.md", "REFRESH.md", "THIRD-PARTY-NOTICES.md"];
+const historyPath = path.join(packageRoot, "adapters", "managed-history.json");
 const sourceVersionPath = path.join(packageRoot, "VERSION");
 const minimumNodeMajor = 22;
 const retiredArtifacts = [
@@ -44,6 +46,8 @@ const requiredSurface = [
   ".aihaus/rooms/feature/CONTEXT.md",
   ".aihaus/tools/refresh.mjs",
   ".aihaus/tools/history.mjs",
+  ".aihaus/tools/icm-verify.mjs",
+  ".aihaus/tools/evidence-reuse.mjs",
   ".aihaus/tools/install-manifest.mjs",
   ".aihaus/tools/tracker-config.mjs",
 ];
@@ -131,7 +135,7 @@ async function treeManifest(root, relative = "", guard = null) {
   for (const entry of entries.sort((left, right) => left.name.localeCompare(right.name))) {
     const childRelative = relative ? `${relative}/${entry.name}` : entry.name;
     const child = path.join(root, entry.name);
-    guard?.(childRelative, entry);
+    const hash = guard?.(childRelative, entry) !== false;
     if (entry.isDirectory()) {
       manifest.push({ path: childRelative, type: "directory" });
       manifest.push(...await treeManifest(child, childRelative, guard));
@@ -139,7 +143,8 @@ async function treeManifest(root, relative = "", guard = null) {
       const info = await lstat(child);
       if (!info.isFile()) throw new Error(`refusing non-regular entry in managed directory: ${child}`);
       if (info.nlink !== 1) throw new Error(`refusing hard-linked managed file: ${child}`);
-      manifest.push({ path: childRelative, type: "file", sha256: digest(await readFile(child)) });
+      const sha256 = hash ? digest(await readFile(child)) : null;
+      manifest.push({ path: childRelative, type: "file", sha256 });
     } else {
       throw new Error(`refusing non-regular entry in managed directory: ${child}`);
     }
@@ -150,30 +155,6 @@ async function treeManifest(root, relative = "", guard = null) {
 async function filesEqual(source, destination) {
   const [left, right] = await Promise.all([readFile(source), readFile(destination)]);
   return canonicalBytes(left).equals(canonicalBytes(right));
-}
-
-async function directoriesEqual(source, destination, upgrading) {
-  const incoming = await treeManifest(source);
-  const directory = path.basename(destination);
-  const artifacts = directory === "artifacts";
-  const official = new Map(incoming.map((entry) => [entry.path, entry]));
-  const guard = upgrading || artifacts ? (relative, entry) => {
-    const known = official.get(relative);
-    const retiredTool = directory === "tools" && ["init.mjs", "graph.mjs"].includes(relative) && entry.isFile();
-    if (retiredTool) return;
-    if (!known || entry.isDirectory() !== (known.type === "directory")) {
-      throw new Error(`upgrade collision in .aihaus/${directory}/${relative}; move project content outside managed directories first`);
-    }
-  } : null;
-  const installed = await treeManifest(destination, "", guard);
-  // These names became package-owned in 1.20. An existing identical file is safe.
-  for (const entry of installed) {
-    if ((artifacts || (upgrading && directory === "tools" && entry.path === "install-manifest.mjs")) &&
-        entry.sha256 !== official.get(entry.path)?.sha256) {
-      throw new Error(`upgrade collision in .aihaus/${directory}/${entry.path}; move project content outside managed directories first`);
-    }
-  }
-  return JSON.stringify(incoming) === JSON.stringify(installed);
 }
 
 async function assertDirectoryPath(root, directory) {
@@ -192,6 +173,7 @@ async function validatePackageSource() {
     ...[...memoryFiles, ...kanbanMarkers].map((file) => path.join(sourceRoot, "memory", file)),
     ...requiredSurface.filter((file) => file !== manifestPath).map((file) => path.join(packageRoot, file)),
     path.join(packageRoot, "adapters", "router.md"),
+    historyPath,
     ...hostSkillAdapters.map((adapter) => adapter.source),
   ]);
   for (const file of files) {
@@ -199,40 +181,82 @@ async function validatePackageSource() {
   }
 }
 
-async function planManagedFile({ source, destination, root, check, force }) {
-  await assertPathWithin({ root, candidate: destination });
-  await assertDirectoryPath(root, path.dirname(destination));
-  const kind = await entryKind(destination);
-  if (!["missing", "file"].includes(kind)) {
-    throw new Error(`refusing non-regular managed file: ${destination}`);
+async function preserveBeforeReplace(root, relative, current, state) {
+  const backup = ".aihaus/backups/managed/" + createHash("sha256").update(current).digest("hex") + "/" + relative.slice(".aihaus/".length);
+  const destination = path.join(root, backup);
+  const existing = await readSafeFile(root, destination);
+  if (existing && !existing.bytes.equals(current)) {
+    throw new Error("upgrade collision at " + backup);
   }
-  if (kind === "file" && (await lstat(destination)).nlink > 1) {
-    throw new Error(`refusing hard-linked managed file: ${destination}`);
-  }
-  const status = kind === "missing"
-    ? "created"
-    : !force && await filesEqual(source, destination) ? "unchanged" : "refreshed";
-  if (!check && status !== "unchanged") {
+  state.warnings.push("Local edit at " + relative + " preserved in " + backup);
+  if (!state.check && !existing) {
     await mkdir(path.dirname(destination), { recursive: true });
-    await cp(source, destination, { force: true });
+    await writeFile(destination, current, { flag: "wx" });
   }
-  return status;
 }
 
-async function planManagedDirectory({ source, destination, root, check, force, upgrading }) {
-  await assertPathWithin({ root, candidate: destination });
-  const kind = await entryKind(destination);
-  if (!["missing", "directory"].includes(kind)) {
-    throw new Error(`refusing non-directory managed surface: ${destination}`);
+async function writeManaged(source, destination, existing, relative, state) {
+  const incoming = await readFile(source);
+  if (existing && digest(existing) !== digest(incoming) && !state.history[relative]?.includes(digest(existing))) {
+    if ((!state.established && !state.previouslyShipped.has(relative)) || relative.startsWith(".aihaus/artifacts/")) {
+      throw new Error("upgrade collision at " + relative + "; preserve the local file elsewhere first");
+    }
+    await preserveBeforeReplace(state.root, relative, existing, state);
   }
-  await assertDirectoryWithin({ root, candidate: destination });
-  const same = kind === "directory" && await directoriesEqual(source, destination, upgrading);
-  const status = kind === "missing" ? "created" : !force && same ? "unchanged" : "refreshed";
-  if (!check && status !== "unchanged") {
-    if (kind === "directory") await rm(destination, { recursive: true, force: true });
-    await cp(source, destination, { recursive: true });
+  if (!state.force && existing && digest(existing) === digest(incoming)) return "unchanged";
+  if (!state.check) {
+    await mkdir(path.dirname(destination), { recursive: true });
+    await replaceSafeFile(state.root, destination, incoming);
   }
-  return status;
+  return existing ? "refreshed" : "created";
+}
+
+async function planManagedFile(source, relative, state) {
+  const destination = path.join(state.root, relative);
+  await assertPathWithin({ root: state.root, candidate: destination });
+  const existing = await readSafeFile(state.root, destination).catch((error) => {
+    if (error.code === "AIHAUS_HARD_LINK") throw new Error("refusing hard-linked managed file: " + relative);
+    throw error;
+  });
+  return writeManaged(source, destination, existing?.bytes, relative, state);
+}
+
+async function planManagedDirectory(directory, state) {
+  const relative = ".aihaus/" + directory;
+  const source = path.join(sourceRoot, directory);
+  const destination = path.join(state.root, relative);
+  await assertPathWithin({ root: state.root, candidate: destination });
+  const installed = await assertDirectoryWithin({ root: state.root, candidate: destination });
+  const incoming = await treeManifest(source);
+  const official = new Map(incoming.map((entry) => [entry.path, entry]));
+  const previous = installed ? await treeManifest(destination, "", (child) =>
+    official.has(child) || Object.hasOwn(state.history, relative + "/" + child)) : [];
+  let changed = !installed;
+  for (const entry of previous) {
+    const expected = official.get(entry.path);
+    const file = relative + "/" + entry.path;
+    if (expected && expected.type !== entry.type) throw new Error("upgrade collision at " + file);
+    if (expected) continue;
+    if (entry.type === "file" && state.history[file]?.includes(entry.sha256)) {
+      state.removed.push(file);
+      changed = true;
+      if (!state.check) await rm(path.join(state.root, file));
+    } else {
+      if (!state.established && state.upgrading && ["artifacts", "rooms"].includes(directory)) {
+        throw new Error("upgrade collision at " + file + "; move project content outside the managed surface first");
+      }
+      state.warnings.push("Unknown content preserved at " + file);
+    }
+  }
+  // Preserve local siblings even under --force. The preview validates every destination first.
+  if (!state.check && !installed) await mkdir(destination, { recursive: true });
+  for (const entry of incoming) {
+    if (entry.type !== "file") continue;
+    const file = relative + "/" + entry.path;
+    const status = await planManagedFile(path.join(source, entry.path), file, state);
+    if (status !== "unchanged") changed = true;
+  }
+  return !installed ? "created" : changed ? "refreshed" : "unchanged";
 }
 
 function samePath(left, right) {
@@ -374,7 +398,7 @@ async function cleanupState(repositoryRoot) {
     : { path: null, pending: false };
 }
 
-async function removeRetiredArtifacts(repositoryRoot, { check = false } = {}) {
+async function removeRetiredArtifacts(repositoryRoot, state) {
   const matches = [];
   for (const relative of retiredArtifacts) {
     const candidate = path.join(repositoryRoot, ...relative.split("/"));
@@ -385,8 +409,13 @@ async function removeRetiredArtifacts(repositoryRoot, { check = false } = {}) {
       throw new Error(`refusing non-regular retired artifact: ${candidate}`);
     }
     await assertRegularFileWithin({ root: repositoryRoot, candidate });
+    const known = state.history[relative];
+    if (!known || !known.includes(digest((await readSafeFile(repositoryRoot, candidate)).bytes))) {
+      state.warnings.push("Unverified retired path preserved at " + relative);
+      continue;
+    }
     matches.push(relative);
-    if (!check) await rm(candidate);
+    if (!state.check) await rm(candidate);
   }
   return matches;
 }
@@ -463,10 +492,19 @@ async function readManagedText(file) {
   return { current, start, end };
 }
 
-async function upsertManagedBlock(file, body, { check = false } = {}) {
+async function upsertManagedBlock(file, body, { check = false, before = "", after = "", limit } = {}) {
+  const guarded = (text) => {
+    const prefix = before && !normalizeLf(text).startsWith(before) ? before : "";
+    const suffix = after && !normalizeLf(text).endsWith(after) ? after : "";
+    const eol = text.includes("\r\n") ? "\r\n" : "\n";
+    const next = prefix.replaceAll("\n", eol) + text + suffix.replaceAll("\n", eol);
+    if (limit && markdownLines(next).length > limit) throw new Error("AGENTS.md exceeds " + limit + " lines; restructure before retrying");
+    return next;
+  };
   if (!(await exists(file))) {
     const block = `${startMarker}\n${normalizeLf(body.trim())}\n${endMarker}`;
-    if (!check) await writeFile(file, `${block}\n`, "utf8");
+    const next = guarded(`${block}\n`);
+    if (!check) await writeFile(file, next, "utf8");
     return check ? "would-create" : "created";
   }
 
@@ -475,33 +513,88 @@ async function upsertManagedBlock(file, body, { check = false } = {}) {
   const block = `${startMarker}${eol}${normalizeLf(body.trim()).replaceAll("\n", eol)}${eol}${endMarker}`;
   if (start < 0) {
     const separator = current.endsWith(eol) ? eol : current.endsWith("\n") ? "\n" : `${eol}${eol}`;
-    if (!check) await writeFile(file, `${current}${separator}${block}${eol}`, "utf8");
+    const next = guarded(`${current}${separator}${block}${eol}`);
+    if (!check) await writeFile(file, next, "utf8");
     return check ? "would-append" : "appended";
   }
 
-  const next = `${current.slice(0, start)}${block}${current.slice(end + endMarker.length)}`;
+  const next = guarded(`${current.slice(0, start)}${block}${current.slice(end + endMarker.length)}`);
   if (normalizeLf(next) === normalizeLf(current)) return "unchanged";
   if (!check) await writeFile(file, next, "utf8");
   return check ? "would-update" : "updated";
 }
 
-// Claude Code reads AGENTS.md itself unless a CLAUDE.md, .claude/CLAUDE.md, or
-// CLAUDE.local.md exists; only then does CLAUDE.md need the @AGENTS.md import.
-async function syncClaudeImport(repositoryRoot, { check = false } = {}) {
-  const file = path.join(repositoryRoot, "CLAUDE.md");
-  await assertPathWithin({ root: repositoryRoot, candidate: file });
-  const otherClaudeFile =
-    (await exists(path.join(repositoryRoot, ".claude", "CLAUDE.md"))) ||
-    (await exists(path.join(repositoryRoot, "CLAUDE.local.md")));
-  if (!otherClaudeFile) {
-    if (!(await exists(file))) return "not-needed";
-    const { current, start, end } = await readManagedText(file);
-    if (start >= 0 && `${current.slice(0, start)}${current.slice(end + endMarker.length)}`.trim() === "") {
-      if (!check) await rm(file);
-      return check ? "would-remove" : "removed";
+// The legacy fragments are loaded by Claude as imports around the shared L0.
+async function planClaudeImport(root, check) {
+  const file = path.join(root, "CLAUDE.md");
+  const current = await readSafeFile(root, file, { maxBytes: 128 * 1024 });
+  const agents = { limit: 50 };
+  const adapter = "@AGENTS.md";
+  const planned = [];
+  let status = "not-needed";
+  if (current) {
+    const { current: text, start, end } = await readManagedText(file);
+    if (markdownLines(text).length === 1 && markdownLines(text)[0] === adapter) {
+      status = "unchanged";
+    } else {
+      const legacyBlock = start === -1 ? "" : text.slice(start + startMarker.length, end).trim();
+      const outside = start === -1 ? text : text.slice(0, start) + text.slice(end + endMarker.length);
+      const imports = [...outside.matchAll(/^[ \t]*@AGENTS\.md[ \t]*\r?$/gm)];
+      if (imports.length > 1 || (imports.length && start !== -1)) {
+        throw new Error("CLAUDE.md has multiple or ambiguous AGENTS.md imports; consolidate before retrying");
+      }
+      const position = imports[0]?.index ?? (start >= 0 ? start : text.length);
+      const parts = legacyBlock && legacyBlock !== adapter ? [text, ""] : [
+        text.slice(0, position),
+        imports.length ? text.slice(position + imports[0][0].length)
+          : start >= 0 ? text.slice(end + endMarker.length) : "",
+      ];
+      // The old marked region belonged to the installer. Preserve its original bytes in the backup.
+      if (legacyBlock && legacyBlock !== adapter && /^@/m.test(legacyBlock)) {
+        throw new Error("CLAUDE.md contains a custom managed import; review it before retrying");
+      }
+      for (const [i, part] of parts.entries()) {
+        if (!part.trim()) continue;
+        if (/(?:^|\s)@(?:\.{0,2}\/|~\/|[^\s]+[./])/m.test(part) || part.includes("\uFEFF")) {
+          throw new Error("CLAUDE.md contains a scoped import or encoding marker; migrate manually before retrying");
+        }
+        const side = i === 0 ? "before" : "after";
+        const relative = ".claude/aihaus-flow-legacy/" + side + ".md";
+        if (findGitIgnoredPaths(root, [relative]).has(relative)) {
+          throw new Error("CLAUDE.md migration would hide the legacy rules at gitignored " + relative);
+        }
+        planned.push([relative, Buffer.from(part)]);
+        agents[side] = side === "before" ? "@" + relative + "\n" : "\n@" + relative + "\n";
+      }
+      planned.push([".aihaus/backups/icm/CLAUDE.md", current.bytes]);
+      status = "updated";
     }
+  } else if (await exists(path.join(root, ".claude/CLAUDE.md")) || await exists(path.join(root, "CLAUDE.local.md"))) {
+    status = "created";
   }
-  return upsertManagedBlock(file, "@AGENTS.md", { check });
+  const missing = [];
+  for (const [relative, bytes] of planned) {
+    const destination = path.join(root, relative);
+    const previous = await readSafeFile(root, destination, { maxBytes: 128 * 1024 });
+    if (previous && !previous.bytes.equals(bytes)) throw new Error("upgrade collision at " + relative);
+    if (!previous) missing.push([destination, bytes]);
+  }
+  return {
+    agents,
+    async prepare() {
+      if (check) return;
+      for (const [destination, bytes] of missing) {
+        await mkdir(path.dirname(destination), { recursive: true });
+        await writeFile(destination, bytes, { flag: "wx" });
+      }
+    },
+    async apply() {
+      if (!["created", "updated"].includes(status)) return status;
+      if (check) return status === "created" ? "would-create" : "would-update";
+      await replaceSafeFile(root, file, adapter + "\n");
+      return status;
+    },
+  };
 }
 
 async function installHostSkill(repositoryRoot, specification, { check = false, force = false } = {}) {
@@ -514,7 +607,7 @@ async function installHostSkill(repositoryRoot, specification, { check = false, 
     if (!check) {
       await mkdir(path.dirname(destination), { recursive: true });
       await assertPathWithin({ root: repositoryRoot, candidate: destination });
-      await writeFile(destination, desired, "utf8");
+      await writeFile(destination, desired, { encoding: "utf8", flag: "wx" });
     }
     return { status: check ? "would-create" : "created", conflict: null };
   }
@@ -547,7 +640,7 @@ async function installHostSkill(repositoryRoot, specification, { check = false, 
   if (normalizeLf(current) === normalizeLf(desired) && !force) return { status: "unchanged", conflict: null };
   if (!check) {
     const eol = current.includes("\r\n") ? "\r\n" : "\n";
-    await writeFile(destination, normalizeLf(desired).replaceAll("\n", eol), "utf8");
+    await replaceSafeFile(repositoryRoot, destination, normalizeLf(desired).replaceAll("\n", eol));
   }
   return { status: check ? "would-refresh" : "refreshed", conflict: null };
 }
@@ -563,7 +656,10 @@ async function install(target, { check = false, force = false, cachedPreflight =
   const taskTracker = await resolveTaskTracker(repositoryRoot);
   const external = taskTracker.mode === "external";
   const expectedMemory = external ? memoryFiles.filter((file) => file !== "kanban/README.md") : [...memoryFiles, ...kanbanMarkers];
-  const expectedDirectories = external ? [".aihaus/state"] : [...kanbanDirectories, ".aihaus/state"];
+  const expectedDirectories = [...(external ? [] : kanbanDirectories), ".aihaus/state"];
+  for (const area of projectOwned) {
+    await assertDirectoryWithin({ root: repositoryRoot, candidate: path.join(repositoryRoot, area) });
+  }
   const previousVersion = await readInstalledVersion(repositoryRoot);
   const upgrading = previousVersion !== source.version;
   const currentManifest = await readInstallationManifest(repositoryRoot);
@@ -585,37 +681,25 @@ async function install(target, { check = false, force = false, cachedPreflight =
     ...managedDirectories.map((directory) => `.aihaus/${directory}/`),
   ];
   const managedStatus = new Map();
+  const warnings = [];
+  const legacy = JSON.parse(await readFile(historyPath, "utf8"));
+  const state = {
+    root: repositoryRoot, check, force, upgrading, warnings, removed: [],
+    established: currentManifest.data?.flow_version === source.version,
+    history: legacy.files,
+    previouslyShipped: new Set(Object.hasOwn(legacy.versions, previousVersion) ? legacy.versions[previousVersion] : []),
+  };
 
   for (const directory of managedDirectories) {
-    const source = path.join(sourceRoot, directory);
-    const destination = path.join(destinationRoot, directory);
-    managedStatus.set(
-      `.aihaus/${directory}/`,
-      await planManagedDirectory({
-        source,
-        destination,
-        root: destinationRoot,
-        check,
-        force,
-        upgrading,
-      }),
-    );
+    managedStatus.set(".aihaus/" + directory + "/", await planManagedDirectory(directory, state));
   }
   for (const file of managedFiles) {
-    const destination = path.join(destinationRoot, file);
-    managedStatus.set(
-      `.aihaus/${file}`,
-      await planManagedFile({
-        source: path.join(sourceRoot, file),
-        destination,
-        root: destinationRoot,
-        check,
-        force,
-      }),
-    );
+    const relative = ".aihaus/" + file;
+    managedStatus.set(relative, await planManagedFile(path.join(sourceRoot, file), relative, state));
   }
   const retiredCleanup = [
-    ...await removeRetiredArtifacts(repositoryRoot, { check }),
+    ...state.removed,
+    ...await removeRetiredArtifacts(repositoryRoot, state),
     ...await removeRetiredHostSkills(repositoryRoot, { check }),
   ];
 
@@ -651,7 +735,8 @@ async function install(target, { check = false, force = false, cachedPreflight =
         wouldSeed.push(`memory/${relative}`);
       } else {
         await mkdir(path.dirname(destination), { recursive: true });
-        await cp(source, destination);
+        await assertRegularFileWithin({ root: repositoryRoot, candidate: destination });
+        await writeFile(destination, await readFile(source), { flag: "wx" });
         seeded.push(`memory/${relative}`);
       }
     } else if (!relative.endsWith("/.gitkeep")) {
@@ -662,8 +747,10 @@ async function install(target, { check = false, force = false, cachedPreflight =
   const adapters = {};
   const agentsFile = path.join(repositoryRoot, "AGENTS.md");
   await assertPathWithin({ root: repositoryRoot, candidate: agentsFile });
-  adapters["AGENTS.md"] = await upsertManagedBlock(agentsFile, router, { check });
-  adapters["CLAUDE.md"] = await syncClaudeImport(repositoryRoot, { check });
+  const claude = await planClaudeImport(repositoryRoot, check);
+  await claude.prepare();
+  adapters["AGENTS.md"] = await upsertManagedBlock(agentsFile, router, { check, ...claude.agents });
+  adapters["CLAUDE.md"] = await claude.apply();
   await assertPathWithin({ root: repositoryRoot, candidate: path.join(repositoryRoot, ".gitignore") });
   adapters[".gitignore"] = await upsertManagedBlock(
     path.join(repositoryRoot, ".gitignore"),
@@ -692,7 +779,6 @@ async function install(target, { check = false, force = false, cachedPreflight =
   const versionStatus = previousVersion === null ? "created"
     : !force && await filesEqual(sourceVersionPath, path.join(repositoryRoot, versionPath)) ? "unchanged" : "refreshed";
   managedStatus.set(versionPath, versionStatus);
-  const warnings = [];
   const instructionWarnings = [];
   const override = path.join(repositoryRoot, "AGENTS.override.md");
   const overrideInfo = await lstat(override).catch((error) => {

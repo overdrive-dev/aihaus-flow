@@ -3,7 +3,7 @@
 This repository uses the local `.aihaus/` package.
 
 1. Resolve the Git root; paths below are relative to that root. Read
-   `.aihaus/MAP.md` and `.aihaus/contracts/harness.md`.
+   [`.aihaus/MAP.md`](.aihaus/MAP.md), including the route to the harness and ICM guides.
 2. Before substantive work or resuming a task, follow the harness context
    check. Run `node .aihaus/tools/refresh.mjs --repo . --status` from
    the Git root when memory readiness or source freshness is unknown, then read

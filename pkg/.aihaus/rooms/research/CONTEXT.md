@@ -1,5 +1,8 @@
 # Room: research
 
+Use the Two Reads Rule: read this room, then the selected role. Follow only
+the applicable Inputs to contract sections and open named task sources as needed.
+
 Use when evidence is the deliverable or a decision must precede implementation.
 
 ## Path

@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.21.0 - ICM integrity
+
+- Ship four ICM guides and validate layer budgets, role contracts, and the reference graph.
+- Preserve project-owned extensions, memory, unknown files, and third-party skills.
+- Migrate the Claude entry point with a reversible backup and bind reusable proofs to Git trees.
+
 ## 1.20.0 - 2026-12-20
 
 - Scale infrastructure checks by environment. `dev` and `staging` use standard

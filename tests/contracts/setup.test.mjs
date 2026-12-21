@@ -390,7 +390,7 @@ test("canonical setup is local, idempotent, and preserves project memory", async
     assert.equal(repaired.ok, true);
     assert.equal(repaired.changesRequired, true);
     assert.deepEqual(repaired.created, []);
-    assert.deepEqual(repaired.refreshed, [".aihaus/THIRD-PARTY-NOTICES.md", ".aihaus/roles/"]);
+    assert.deepEqual(repaired.refreshed, [".aihaus/THIRD-PARTY-NOTICES.md"]);
     assert.equal(await readFile(noticesPath, "utf8"), notices);
     assert.ok(repaired.unchanged.includes(".aihaus/MAP.md"));
     assert.equal(repaired.adapters["AGENTS.md"], "unchanged");
@@ -405,7 +405,8 @@ test("canonical setup is local, idempotent, and preserves project memory", async
       await readFile(path.join(temp, ".aihaus", "memory", "project", "decisions.md"), "utf8"),
       "# Project-owned decision\n",
     );
-    await assert.rejects(readFile(path.join(temp, ".aihaus", "roles", "stale.md"), "utf8"));
+    assert.equal(await readFile(path.join(temp, ".aihaus", "roles", "stale.md"), "utf8"), "stale\n");
+    assert.ok(repaired.warnings.some((warning) => warning.includes("Unknown content preserved at .aihaus/roles/stale.md")));
     await assert.rejects(readFile(path.join(temp, ".aihaus", "agents", "planner.md"), "utf8"));
     await assert.rejects(readFile(path.join(temp, ".aihaus", "skills", "aih-refresh", "SKILL.md"), "utf8"));
     assert.match(
@@ -663,7 +664,7 @@ test("canonical setup rejects a dangling host-skill symlink", { skip: process.pl
   }
 });
 
-test("canonical setup removes legacy graph artifacts and preserves Markdown", async () => {
+test("canonical setup preserves unverified legacy graph artifacts and Markdown", async () => {
   const temp = await mkdtemp(path.join(os.tmpdir(), "aihaus-setup-remove-graph-"));
   const artifacts = [
     ".aih-graph-consent",
@@ -693,25 +694,28 @@ test("canonical setup removes legacy graph artifacts and preserves Markdown", as
       run(process.execPath, [setup, "--target", temp, "--check", "--json"], temp).stdout,
     );
     assert.deepEqual(preview.removed, []);
-    assert.deepEqual(preview.wouldRemove, artifacts);
+    assert.deepEqual(preview.wouldRemove, []);
+    for (const relative of artifacts) assert.ok(preview.warnings.some((warning) => warning.endsWith(relative)));
     assert.equal(await readFile(task, "utf8"), "# Keep this task\n");
 
     const result = JSON.parse(
       run(process.execPath, [setup, "--target", temp, "--json"], temp).stdout,
     );
-    assert.deepEqual(result.removed, artifacts);
+    assert.deepEqual(result.removed, []);
     assert.deepEqual(result.wouldRemove, []);
     for (const relative of artifacts) {
-      await assert.rejects(readFile(path.join(temp, ...relative.split("/")), "utf8"));
+      assert.equal(await readFile(path.join(temp, ...relative.split("/")), "utf8"), "legacy graph artifact\n");
+      assert.ok(result.warnings.some((warning) => warning.endsWith(relative)));
     }
-    await assert.rejects(readFile(graphWrapper, "utf8"));
+    assert.equal(await readFile(graphWrapper, "utf8"), "legacy wrapper\n");
+    assert.ok(result.warnings.some((warning) => warning.endsWith(".aihaus/tools/graph.mjs")));
     assert.equal(await readFile(task, "utf8"), "# Keep this task\n");
   } finally {
     await rm(temp, { recursive: true, force: true });
   }
 });
 
-test("upgrade retires INIT.md and aihaus-marked aih-init skills, preserving user-owned files", async () => {
+test("upgrade retires aihaus-marked aih-init skills and preserves unverified INIT.md", async () => {
   const temp = await mkdtemp(path.join(os.tmpdir(), "aihaus-setup-retire-init-"));
   const marker = "<!-- AIHAUS-MANAGED: repository-local-host-adapter-v1 -->";
   try {
@@ -729,10 +733,11 @@ test("upgrade retires INIT.md and aihaus-marked aih-init skills, preserving user
     const result = JSON.parse(
       run(process.execPath, [setup, "--target", temp, "--json"], temp).stdout,
     );
-    assert.ok(result.removed.includes(".aihaus/INIT.md"));
+    assert.ok(!result.removed.includes(".aihaus/INIT.md"));
+    assert.ok(result.warnings.some((warning) => warning.endsWith(".aihaus/INIT.md")));
     assert.ok(result.removed.includes(".claude/skills/aih-init/SKILL.md"));
     assert.ok(!result.removed.includes(".agents/skills/aih-init/SKILL.md"));
-    await assert.rejects(readFile(oldInit, "utf8"));
+    assert.equal(await readFile(oldInit, "utf8"), "# Initialize project memory\n");
     await assert.rejects(readFile(oldClaudeSkill, "utf8"));
     assert.match(await readFile(userCodexSkill, "utf8"), /User workflow/);
     assert.match(await readFile(path.join(temp, ".aihaus", "REFRESH.md"), "utf8"), /refresh\.mjs/);

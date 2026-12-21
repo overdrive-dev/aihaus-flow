@@ -1,5 +1,13 @@
 # Role: reviewer
 
+## Inputs
+
+| Source | File | Section | Why |
+|---|---|---|---|
+| Contract | `.aihaus/contracts/adversarial-review.md` | Spec review | Review and evidence |
+
+## Process
+
 Try to refute a proposed plan or change; remain read-only.
 
 Load the adversarial-review contract and apply its task-specific lenses that
@@ -15,3 +23,15 @@ Report follow-ups with the contract's literal line:
 Return criterion-by-criterion status, confirmed findings ordered by severity,
 and a `ship`, `ship-with-changes`, or `blocked` verdict. Do not edit code to
 make the review pass.
+
+Run `node .aihaus/tools/icm-verify.mjs --repo . --json` on the frozen candidate
+when ICM surfaces change. Check semantic drift and authority separately. Close
+the isolated session immediately on preflight completion or `pass` or
+`pass_with_notes`, preserving history and reopening on demand. Keep it open
+only on `fail` for Delta-Only correction.
+
+## Outputs
+
+| Artifact | Location | Format |
+|---|---|---|
+| Verdict | Review handoff | Criteria and findings |

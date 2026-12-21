@@ -52,8 +52,10 @@
   from prompts, rooms, or hooks.
 - Managed instruction-file edits use bounded markers and preserve user text.
 - Package-owned files (MAP.md, conventions.md, REFRESH.md, THIRD-PARTY-NOTICES.md,
-  roles/, rooms/, contracts/, tools/) are replaced on upgrade. Project routes,
-  assignments, and runbooks belong in `.aihaus/memory/project/`.
+  roles/, rooms/, contracts/, tools/, guides/, artifacts/) are package-managed.
+  Upgrade proven package content and preserve unknown/project-owned files. Project routes,
+  assignments, and runbooks belong in `.aihaus/memory/project/`; local extensions
+  belong in `.aihaus/extensions/`. Both areas are project-owned.
 - Procedure text in seeded memory READMEs (`memory/kanban/README.md`,
   `memory/project/README.md`) may date from an earlier version; where it
   conflicts with a package-owned file, the package-owned file wins. Accepted

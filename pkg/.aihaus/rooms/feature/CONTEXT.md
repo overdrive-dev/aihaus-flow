@@ -1,5 +1,8 @@
 # Room: feature
 
+Use the Two Reads Rule: read this room, then the selected role. Follow only
+the applicable Inputs to contract sections and open named task sources as needed.
+
 Use for a business-visible behavior change.
 
 ## Load

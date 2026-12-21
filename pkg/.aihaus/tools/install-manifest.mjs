@@ -11,7 +11,10 @@ export const templates = Object.freeze({
   final_receipt: ".aihaus/artifacts/RECIBO-FINAL.md",
 });
 
-export function installationManifest(version, mode) {
+export const projectOwned = Object.freeze([".aihaus/extensions", ".aihaus/memory/project"]);
+const icm = Object.freeze({ version: 1, project_owned: projectOwned });
+
+export function installationManifest(version, mode, { includeIcm = true } = {}) {
   return {
     schema: "aihaus.installation.v1",
     flow_version: version,
@@ -19,6 +22,7 @@ export function installationManifest(version, mode) {
     audit_mode: { dev: "parallel_veto", staging: "parallel_veto", production: "single_go" },
     templates,
     queue: mode === "native" ? { root: queueRoot, directories: queueDirectories } : null,
+    ...(includeIcm ? { icm } : {}),
   };
 }
 
@@ -35,7 +39,7 @@ export async function readInstallationManifest(root) {
   // Compare to the fixed schema. Paths found in the file are never resolved.
   if (typeof data?.flow_version !== "string" || !/^\d+\.\d+\.\d+$/.test(data.flow_version) ||
       !["native", "external"].includes(data.tracker_mode) ||
-      !isDeepStrictEqual(data, installationManifest(data.flow_version, data.tracker_mode))) {
+      !isDeepStrictEqual(data, installationManifest(data.flow_version, data.tracker_mode, { includeIcm: Object.hasOwn(data, "icm") }))) {
     return { status: "invalid" };
   }
   return { status: "valid", data, bytes: current.bytes };

@@ -1,21 +1,25 @@
 # aihaus Map
 
-Read `contracts/harness.md` first. Then choose one room; do not preload every
-workflow, role, or ledger.
+Choose a room and one primary role. Use its Inputs to open the applicable
+sections of `contracts/harness.md` and other contracts. Load ledgers on demand.
+
+The four guides cover [ICM](guides/icm.md), [greenfield](guides/greenfield.md),
+[brownfield](guides/brownfield.md), and [integrity](guides/integrity.md).
 
 | Intent | Load |
 |---|---|
 | initialize or refresh project memory | REFRESH.md, contracts/project-bootstrap.md, and the research room |
-| deliver a behavior change | `rooms/feature/CONTEXT.md` |
-| diagnose and fix a defect | `rooms/bugfix/CONTEXT.md` |
-| gather evidence before deciding | `rooms/research/CONTEXT.md` |
+| deliver a behavior change | [`rooms/feature/CONTEXT.md`](rooms/feature/CONTEXT.md) |
+| diagnose and fix a defect | [`rooms/bugfix/CONTEXT.md`](rooms/bugfix/CONTEXT.md) |
+| gather evidence before deciding | [`rooms/research/CONTEXT.md`](rooms/research/CONTEXT.md) |
 | small mechanical change | feature room, use its quick path (one log record, no evidence document) |
 | deploy, release, rollback, secrets | `contracts/ops-safety.md`, `artifacts/`, and the active room |
 | review or completion claim | `contracts/adversarial-review.md` and `contracts/evidence.md` |
 
 Load `conventions.md` whenever files or durable memory may change. Select one
-primary role from `roles/`: orchestrator, planner, implementer, researcher,
-reviewer, or verifier. `Tech Lead` names `orchestrator`; `Dev` names `implementer`.
+primary role from `roles/`: [orchestrator](roles/orchestrator.md), [planner](roles/planner.md),
+[implementer](roles/implementer.md), [researcher](roles/researcher.md),
+[reviewer](roles/reviewer.md), or [verifier](roles/verifier.md). `Tech Lead` names `orchestrator`; `Dev` names `implementer`.
 Roles describe responsibility; rooms describe the work.
 
 Follow the harness context check before substantive work and on resumption.
