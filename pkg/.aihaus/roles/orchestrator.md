@@ -27,7 +27,7 @@ for shared task state and memory promotion.
    required judgment pass. A changed candidate invalidates its prior review.
 7. Integrate only under explicit authorization from the user or accepted project rules.
    Otherwise stop before the first remote write. Verify the reviewed candidate, the
-   required checks, and the post-merge procedure before closing worktrees. P0.2 assigns
+   required checks, and the post-merge procedure. Follow the harness promotion queue. P0.2 assigns
    creation and removal of task worktrees, branches, and disposable containers exclusively
    to the Tech Lead. Preserve unmerged work and resources outside the task. Administrative
    roles such as Scrum Master only close administrative records.

@@ -1,5 +1,6 @@
 import { constants } from "node:fs";
-import { lstat, open, realpath } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { lstat, open, realpath, rename, rm } from "node:fs/promises";
 import path from "node:path";
 
 async function exists(target) {
@@ -151,4 +152,27 @@ export function readSafeFile(root, candidate, options = {}) {
     bytes: (options.maxBytes ?? Infinity) === Infinity ? await handle.readFile()
       : await readFileSnapshot(handle, Number(info.size), path.relative(root, candidate)),
   }));
+}
+
+export async function replaceSafeFile(root, candidate, content) {
+  const original = await assertRegularFileWithin({ root, candidate });
+  const temporary = path.join(path.dirname(candidate), "." + path.basename(candidate) + "." + randomUUID() + ".tmp");
+  await assertRegularFileWithin({ root, candidate: temporary });
+  const handle = await open(temporary, "wx", 0o600);
+  try {
+    try {
+      await handle.writeFile(content);
+      if (original) await handle.chmod(Number(original.mode & 0o777n));
+      await handle.sync();
+    } finally {
+      await handle.close();
+    }
+    const current = await assertRegularFileWithin({ root, candidate });
+    if (!sameFile(original, current)) {
+      throw new Error("file changed before replacement: " + path.relative(root, candidate));
+    }
+    await rename(temporary, candidate);
+  } finally {
+    await rm(temporary, { force: true });
+  }
 }

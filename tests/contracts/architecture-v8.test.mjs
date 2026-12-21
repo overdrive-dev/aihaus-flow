@@ -838,7 +838,7 @@ test("A1 kanban rejects redirected board and status directories, including inter
   assert.match(tool(repo, "task", ["list"], 2).stderr, /symbolic link:.*done/);
   assert.match(tool(repo, "task", ["log", "--title", "Scoped log", "--text", "checked"], 2).stderr, /symbolic link:.*done/);
   assert.match(tool(repo, "task", ["create", "--title", "Scoped task", "--room", "feature"], 2).stderr, /symbolic link:.*done/);
-  assert.deepEqual(await readdir(realStatus), []);
+  assert.deepEqual(await readdir(realStatus), [".gitkeep"]);
 }));
 
 test("A1 task room is a simple identifier and has a regular context file", () => withRepo(async (repo) => {

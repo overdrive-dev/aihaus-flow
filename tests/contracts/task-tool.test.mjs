@@ -305,7 +305,7 @@ test("log writes a dated quick-path record directly to done and list includes it
   const listed = JSON.parse(run(process.execPath, [tool, "list", "--json"], temp).stdout).tasks;
   assert.deepEqual(listed, logged.sort((left, right) => left.id.localeCompare(right.id)));
   for (const status of ["backlog", "todo", "doing", "review"]) {
-    assert.deepEqual(await readdir(path.join(temp, ".aihaus", "memory", "kanban", status)), []);
+    assert.deepEqual(await readdir(path.join(temp, ".aihaus", "memory", "kanban", status)), [".gitkeep"]);
   }
 }));
 
@@ -327,7 +327,7 @@ test("log rejects missing fields, unknown rooms, and extra arguments without wri
   }
   assert.deepEqual(JSON.parse(run(process.execPath, [tool, "list"], temp).stdout), { ok: true, tasks: [] });
   for (const status of ["backlog", "todo", "doing", "review", "done"]) {
-    assert.deepEqual(await readdir(path.join(temp, ".aihaus", "memory", "kanban", status)), []);
+    assert.deepEqual(await readdir(path.join(temp, ".aihaus", "memory", "kanban", status)), [".gitkeep"]);
   }
 }));
 
@@ -507,7 +507,7 @@ test("Task authority: external blocks write commands while keeping list read-onl
     assert.match(JSON.parse(failed.stderr).error, /file kanban is inactive \(Task authority: external\)/);
   }
   for (const status of ["backlog", "todo", "doing", "review", "done"]) {
-    assert.deepEqual(await readdir(path.join(temp, ".aihaus", "memory", "kanban", status)), []);
+    assert.deepEqual(await readdir(path.join(temp, ".aihaus", "memory", "kanban", status)), [".gitkeep"]);
   }
 }));
 

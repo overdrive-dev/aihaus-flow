@@ -10,7 +10,7 @@ workflow, role, or ledger.
 | diagnose and fix a defect | `rooms/bugfix/CONTEXT.md` |
 | gather evidence before deciding | `rooms/research/CONTEXT.md` |
 | small mechanical change | feature room, use its quick path (one log record, no evidence document) |
-| deploy, release, rollback, secrets | `contracts/ops-safety.md` plus the active room |
+| deploy, release, rollback, secrets | `contracts/ops-safety.md`, `artifacts/`, and the active room |
 | review or completion claim | `contracts/adversarial-review.md` and `contracts/evidence.md` |
 
 Load `conventions.md` whenever files or durable memory may change. Select one
@@ -25,7 +25,8 @@ rule/decision references, gaps, and evidence. Resolve its queue using
 `.aihaus/config.json` (`task_tracker` or `gestor_tarefas`), then the legacy
 `Task authority: external` marker, then the native `memory/kanban/` default.
 In external mode, the task lives in the external tracker.
-See the harness for the config contract and `contracts/evidence.md` for the
+See the harness for config and promotion queue rules, `.aihaus/manifest.json`
+for installed surfaces, and `contracts/evidence.md` for the
 append-only delivery history in `.aihaus/history/deliveries.jsonl`.
 
 Project routes, assignments, profiles, and permissions live in project memory,

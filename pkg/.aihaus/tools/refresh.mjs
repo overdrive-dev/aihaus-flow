@@ -5,6 +5,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { access, chmod, lstat, mkdir, readdir, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { assertDirectoryWithin, assertPathWithin, assertRegularFileWithin, readSafeFile, sameFile } from "./path-safety.mjs";
+import { manifestPath, readInstallationManifest, readInstalledVersion } from "./install-manifest.mjs";
 import { resolveTaskTracker } from "./tracker-config.mjs";
 
 const minimumNodeMajor = 22;
@@ -1106,10 +1107,22 @@ async function execute(options) {
   assertNodeRuntime();
   const repository = await repositoryRoot(options.repo);
   const taskTracker = await resolveTaskTracker(repository);
+  const manifest = await readInstallationManifest(repository);
+  let manifestStatus = manifest.status;
+  if (manifest.status === "valid") {
+    const version = await readInstalledVersion(repository);
+    if (manifest.data.flow_version !== version || manifest.data.tracker_mode !== taskTracker.mode) {
+      manifestStatus = "stale";
+    }
+  }
   const { packet, warnings, topicFiles } = await discover(repository, taskTracker);
+  if (manifestStatus !== "valid") {
+    warnings.unshift(`installation manifest is ${manifestStatus}: ${manifestPath}; review setup --check`);
+  }
   const mode = options.status ? "status" : options.dryRun ? "dry-run" : "apply";
   const state = await packetState(repository, packet, mode, warnings);
   const result = baseResult(repository, mode, packet, warnings, state, topicFiles);
+  result.installationManifest = { path: manifestPath, status: manifestStatus };
 
   if (options.status) {
     result.packet.action = state.present ? state.same ? "unchanged" : "stale" : "missing";
@@ -1220,6 +1233,7 @@ async function main() {
         ", sources=" + result.sources.length +
         ", conflicts=" + result.conflicts.length + "\n",
       );
+      if (result.installationManifest.status !== "valid") process.stdout.write("warning: " + result.warnings[0] + "\n");
       process.stdout.write("Next: read " + result.memory.instruction + "\n");
     }
   } catch (error) {
