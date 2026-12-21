@@ -164,3 +164,10 @@ test("customer README leads with GitHub Release setup and keeps cloning as fallb
   assert.doesNotMatch(primary, /git clone|rm -rf|Remove-Item/);
   assert.ok(primary.includes(".aihaus/tools/refresh.mjs"));
 });
+
+test("ICM ships exactly four guides and separates project-owned areas", async () => {
+  assert.deepEqual((await readdir(path.join(packageRoot, "guides"))).sort(),
+    ["brownfield.md", "greenfield.md", "icm.md", "integrity.md"]);
+  await assert.rejects(readdir(path.join(packageRoot, "extensions")), { code: "ENOENT" });
+  assert.ok(await lines(path.join(packageRoot, "contracts/harness.md")) <= 200);
+});

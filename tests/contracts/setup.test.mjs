@@ -9,6 +9,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const setup = path.join(root, "pkg", "setup.mjs");
 const manifestFile = ".aihaus/manifest.json";
+const icmManifestFile = ".aihaus/icm-manifest.json";
 const trackerConfig = ".aihaus/config.json";
 const kanbanRoot = ".aihaus/memory/kanban";
 const statuses = ["backlog", "todo", "doing", "review", "done"];
@@ -60,6 +61,13 @@ test("manifest bytes, queue markers and a second install are deterministic in na
   };
   const nativeBytes = JSON.stringify(common, null, 2) + "\n";
   assert.equal(await readFile(installed, "utf8"), nativeBytes);
+  const icmBytes = JSON.stringify({
+    schema: "aihaus.icm.v1", flow_version: version, version: 1,
+    guides: ["icm", "greenfield", "brownfield", "integrity"].map((name) => ".aihaus/guides/" + name + ".md"),
+    project_owned: [".aihaus/extensions", ".aihaus/memory/project"],
+  }, null, 2) + "\n";
+  assert.ok(first.verification.required.includes(icmManifestFile));
+  assert.equal(await readFile(path.join(repo, icmManifestFile), "utf8"), icmBytes);
   for (const status of statuses) {
     const marker = kanbanRoot + "/" + status + "/.gitkeep";
     assert.ok(first.verification.required.includes(marker));
@@ -84,6 +92,7 @@ test("manifest bytes, queue markers and a second install are deterministic in na
   const external = installFixture(repo, ["--force"]);
   assert.equal(external.taskTracker.mode, "external");
   assert.equal(await readFile(installed, "utf8"), JSON.stringify({ ...common, tracker_mode: "external", queue: null }, null, 2) + "\n");
+  assert.equal(await readFile(path.join(repo, icmManifestFile), "utf8"), icmBytes);
   assert.equal(await readFile(configFile, "utf8"), config);
   assert.equal(await readFile(card, "utf8"), "# Preserve legacy card\n");
   assert.equal(await readFile(ledger, "utf8"), "preserve historical bytes\n");
@@ -263,33 +272,44 @@ async function projectSnapshot(directory, relative = "") {
   return snapshot;
 }
 
-test("a failed atomic manifest replacement leaves VERSION unchanged and can be retried", () => withFixture(async (repo) => {
-  const version = await fixtureFile(repo, ".aihaus/VERSION", "1.19.0\n");
-  const fault = await fixtureFile(repo, "fail-manifest.mjs", [
-    'import fs from "node:fs/promises";',
-    'import { syncBuiltinESMExports } from "node:module";',
-    'const rename = fs.rename;',
-    'fs.rename = (from, to) => {',
-    '  if (to.endsWith("manifest.json")) throw new Error("fixture rename failure");',
-    '  return rename(from, to);',
-    '};',
-    'syncBuiltinESMExports();',
-  ].join("\n"));
-  const failed = run(process.execPath, ["--import", pathToFileURL(fault).href, setup, "--target", repo], repo, true);
-  assert.equal(failed.status, 2);
-  assert.match(failed.stderr, /fixture rename failure/);
-  assert.equal(await readFile(version, "utf8"), "1.19.0\n");
-  await assert.rejects(readFile(path.join(repo, manifestFile)), { code: "ENOENT" });
-  assert.doesNotMatch((await readdir(path.join(repo, ".aihaus"))).join("\n"), /\.tmp$/m);
-  installFixture(repo);
-  const manifest = JSON.parse(await readFile(path.join(repo, manifestFile), "utf8"));
-  assert.equal((await readFile(version, "utf8")).trim(), manifest.flow_version);
+for (const target of [manifestFile, icmManifestFile]) {
+  test("a failed atomic replacement at " + target + " leaves VERSION unchanged and can be retried", () => withFixture(async (repo) => {
+    const version = await fixtureFile(repo, ".aihaus/VERSION", "1.19.0\n");
+    const fault = await fixtureFile(repo, "fail-manifest.mjs", [
+      'import fs from "node:fs/promises";',
+      'import path from "node:path";',
+      'import { syncBuiltinESMExports } from "node:module";',
+      'const rename = fs.rename;',
+      'fs.rename = (from, to) => {',
+      '  if (path.basename(to) === ' + JSON.stringify(path.basename(target)) + ') throw new Error("fixture rename failure");',
+      '  return rename(from, to);',
+      '};',
+      'syncBuiltinESMExports();',
+    ].join("\n"));
+    const failed = run(process.execPath, ["--import", pathToFileURL(fault).href, setup, "--target", repo], repo, true);
+    assert.equal(failed.status, 2);
+    assert.match(failed.stderr, /fixture rename failure/);
+    assert.equal(await readFile(version, "utf8"), "1.19.0\n");
+    await assert.rejects(readFile(path.join(repo, target)), { code: "ENOENT" });
+    assert.doesNotMatch((await readdir(path.join(repo, ".aihaus"))).join("\n"), /\.tmp$/m);
+    installFixture(repo);
+    const manifest = JSON.parse(await readFile(path.join(repo, manifestFile), "utf8"));
+    assert.equal((await readFile(version, "utf8")).trim(), manifest.flow_version);
+    assert.equal(JSON.parse(await readFile(path.join(repo, icmManifestFile), "utf8")).flow_version, manifest.flow_version);
+  }));
+}
+
+test("an ICM manifest collision is refused before writing", () => withFixture(async (repo) => {
+  await fixtureFile(repo, icmManifestFile, '{"owner":"project"}\n');
+  const before = await projectSnapshot(repo);
+  assert.match(installFixture(repo, ["--force"], false).error, /upgrade collision at \.aihaus\/icm-manifest\.json/);
+  assert.deepEqual(await projectSnapshot(repo), before);
 }));
 
 test("setup refuses FIFO entries at generated paths before opening them", { skip: process.platform === "win32" }, () =>
   withFixture(async (repo) => {
     installFixture(repo);
-    for (const relative of [manifestFile, kanbanRoot + "/todo/.gitkeep"]) {
+    for (const relative of [manifestFile, icmManifestFile, kanbanRoot + "/todo/.gitkeep"]) {
       await rm(path.join(repo, relative));
       run("mkfifo", [relative], repo);
       assert.match(installFixture(repo, ["--force"], false).error, /regular file|non-regular project memory/);
@@ -390,7 +410,7 @@ test("canonical setup is local, idempotent, and preserves project memory", async
     assert.equal(repaired.ok, true);
     assert.equal(repaired.changesRequired, true);
     assert.deepEqual(repaired.created, []);
-    assert.deepEqual(repaired.refreshed, [".aihaus/THIRD-PARTY-NOTICES.md", ".aihaus/roles/"]);
+    assert.deepEqual(repaired.refreshed, [".aihaus/THIRD-PARTY-NOTICES.md"]);
     assert.equal(await readFile(noticesPath, "utf8"), notices);
     assert.ok(repaired.unchanged.includes(".aihaus/MAP.md"));
     assert.equal(repaired.adapters["AGENTS.md"], "unchanged");
@@ -405,7 +425,8 @@ test("canonical setup is local, idempotent, and preserves project memory", async
       await readFile(path.join(temp, ".aihaus", "memory", "project", "decisions.md"), "utf8"),
       "# Project-owned decision\n",
     );
-    await assert.rejects(readFile(path.join(temp, ".aihaus", "roles", "stale.md"), "utf8"));
+    assert.equal(await readFile(path.join(temp, ".aihaus", "roles", "stale.md"), "utf8"), "stale\n");
+    assert.ok(repaired.warnings.some((warning) => warning.includes("Unknown content preserved at .aihaus/roles/stale.md")));
     await assert.rejects(readFile(path.join(temp, ".aihaus", "agents", "planner.md"), "utf8"));
     await assert.rejects(readFile(path.join(temp, ".aihaus", "skills", "aih-refresh", "SKILL.md"), "utf8"));
     assert.match(
@@ -435,7 +456,7 @@ test("canonical setup supports read-only check and explicit force modes", async 
     assert.deepEqual(preview.wouldCreate, preview.installed);
     assert.ok(preview.wouldSeed.includes("memory/project/project.md"));
     assert.equal(preview.adapters["AGENTS.md"], "would-create");
-    assert.equal(preview.adapters["CLAUDE.md"], "not-needed");
+    assert.equal(preview.adapters["CLAUDE.md"], "would-create");
     assert.equal(preview.hostCapabilities.claudeCode.status, "would-create");
     assert.equal(preview.hostCapabilities.claudeCode.available, false);
     assert.equal(preview.verification.ok, false);
@@ -663,7 +684,7 @@ test("canonical setup rejects a dangling host-skill symlink", { skip: process.pl
   }
 });
 
-test("canonical setup removes legacy graph artifacts and preserves Markdown", async () => {
+test("canonical setup preserves unverified legacy graph artifacts and Markdown", async () => {
   const temp = await mkdtemp(path.join(os.tmpdir(), "aihaus-setup-remove-graph-"));
   const artifacts = [
     ".aih-graph-consent",
@@ -693,25 +714,28 @@ test("canonical setup removes legacy graph artifacts and preserves Markdown", as
       run(process.execPath, [setup, "--target", temp, "--check", "--json"], temp).stdout,
     );
     assert.deepEqual(preview.removed, []);
-    assert.deepEqual(preview.wouldRemove, artifacts);
+    assert.deepEqual(preview.wouldRemove, []);
+    for (const relative of artifacts) assert.ok(preview.warnings.some((warning) => warning.endsWith(relative)));
     assert.equal(await readFile(task, "utf8"), "# Keep this task\n");
 
     const result = JSON.parse(
       run(process.execPath, [setup, "--target", temp, "--json"], temp).stdout,
     );
-    assert.deepEqual(result.removed, artifacts);
+    assert.deepEqual(result.removed, []);
     assert.deepEqual(result.wouldRemove, []);
     for (const relative of artifacts) {
-      await assert.rejects(readFile(path.join(temp, ...relative.split("/")), "utf8"));
+      assert.equal(await readFile(path.join(temp, ...relative.split("/")), "utf8"), "legacy graph artifact\n");
+      assert.ok(result.warnings.some((warning) => warning.endsWith(relative)));
     }
-    await assert.rejects(readFile(graphWrapper, "utf8"));
+    assert.equal(await readFile(graphWrapper, "utf8"), "legacy wrapper\n");
+    assert.ok(result.warnings.some((warning) => warning.endsWith(".aihaus/tools/graph.mjs")));
     assert.equal(await readFile(task, "utf8"), "# Keep this task\n");
   } finally {
     await rm(temp, { recursive: true, force: true });
   }
 });
 
-test("upgrade retires INIT.md and aihaus-marked aih-init skills, preserving user-owned files", async () => {
+test("upgrade retires aihaus-marked aih-init skills and preserves unverified INIT.md", async () => {
   const temp = await mkdtemp(path.join(os.tmpdir(), "aihaus-setup-retire-init-"));
   const marker = "<!-- AIHAUS-MANAGED: repository-local-host-adapter-v1 -->";
   try {
@@ -729,10 +753,11 @@ test("upgrade retires INIT.md and aihaus-marked aih-init skills, preserving user
     const result = JSON.parse(
       run(process.execPath, [setup, "--target", temp, "--json"], temp).stdout,
     );
-    assert.ok(result.removed.includes(".aihaus/INIT.md"));
+    assert.ok(!result.removed.includes(".aihaus/INIT.md"));
+    assert.ok(result.warnings.some((warning) => warning.endsWith(".aihaus/INIT.md")));
     assert.ok(result.removed.includes(".claude/skills/aih-init/SKILL.md"));
     assert.ok(!result.removed.includes(".agents/skills/aih-init/SKILL.md"));
-    await assert.rejects(readFile(oldInit, "utf8"));
+    assert.equal(await readFile(oldInit, "utf8"), "# Initialize project memory\n");
     await assert.rejects(readFile(oldClaudeSkill, "utf8"));
     assert.match(await readFile(userCodexSkill, "utf8"), /User workflow/);
     assert.match(await readFile(path.join(temp, ".aihaus", "REFRESH.md"), "utf8"), /refresh\.mjs/);
@@ -934,20 +959,25 @@ test("setup imports project instructions for Claude and reports Codex router sha
     run("git", ["init", "-b", "main"], temp);
     const prefix = "# Project-owned instructions\n";
     const suffix = "\n# Preserve this rule\n";
-    for (const file of ["AGENTS.md", "CLAUDE.md"]) {
-      await writeFile(path.join(temp, file), `${prefix}<!-- AIHAUS:START -->\nOld router\n<!-- AIHAUS:END -->${suffix}`);
-    }
+    const originalAgents = `${prefix}<!-- AIHAUS:START -->\nOld router\n<!-- AIHAUS:END -->${suffix}`;
+    const originalClaude = `${prefix}<!-- AIHAUS:START -->\n@AGENTS.md\n<!-- AIHAUS:END -->${suffix}`;
+    await writeFile(path.join(temp, "AGENTS.md"), originalAgents);
+    await writeFile(path.join(temp, "CLAUDE.md"), originalClaude);
     const override = "# Private project override\nDo not expose this rule in installer output.\n";
     await writeFile(path.join(temp, "AGENTS.override.md"), override);
     const result = run(process.execPath, [setup, "--target", temp], temp);
     const report = JSON.parse(result.stdout);
-    for (const file of ["AGENTS.md", "CLAUDE.md"]) {
-      const body = await readFile(path.join(temp, file), "utf8");
-      assert.ok(body.startsWith(prefix));
-      assert.ok(body.endsWith(suffix));
-    }
-    assert.match(await readFile(path.join(temp, "CLAUDE.md"), "utf8"), /<!-- AIHAUS:START -->\n@AGENTS\.md\n<!-- AIHAUS:END -->/);
-    assert.match(await readFile(path.join(temp, "AGENTS.md"), "utf8"), /\.aihaus\/MAP\.md/);
+    const before = ".claude/aihaus-flow-legacy/before.md";
+    const after = ".claude/aihaus-flow-legacy/after.md";
+    assert.equal(report.adapters["CLAUDE.md"], "updated");
+    assert.equal(await readFile(path.join(temp, "CLAUDE.md"), "utf8"), "@AGENTS.md\n");
+    assert.deepEqual(await readFile(path.join(temp, ".aihaus/backups/icm/CLAUDE.md")), Buffer.from(originalClaude));
+    assert.equal(await readFile(path.join(temp, before), "utf8"), prefix);
+    assert.equal(await readFile(path.join(temp, after), "utf8"), suffix);
+    const agents = await readFile(path.join(temp, "AGENTS.md"), "utf8");
+    assert.ok(agents.startsWith(`@${before}\n${prefix}<!-- AIHAUS:START -->`));
+    assert.ok(agents.endsWith(`<!-- AIHAUS:END -->${suffix}\n@${after}\n`));
+    assert.match(agents, /\.aihaus\/MAP\.md/);
     assert.equal(await readFile(path.join(temp, "AGENTS.override.md"), "utf8"), override);
     assert.deepEqual(report.instructionWarnings.map((warning) => warning.path), ["AGENTS.override.md"]);
     assert.ok(report.instructionWarnings[0].reason);
@@ -962,37 +992,37 @@ test("setup imports project instructions for Claude and reports Codex router sha
   }
 });
 
-test("setup writes CLAUDE.md only when another Claude file would hide AGENTS.md", async () => {
+test("setup creates and maintains the required one-line Claude adapter", async () => {
   const temp = await mkdtemp(path.join(os.tmpdir(), "aihaus-setup-claude-"));
   const claude = path.join(temp, "CLAUDE.md");
-  const importOnly = "<!-- AIHAUS:START -->\n@AGENTS.md\n<!-- AIHAUS:END -->\n";
+  const adapter = "@AGENTS.md\n";
+  const legacy = "<!-- AIHAUS:START -->\n@AGENTS.md\n<!-- AIHAUS:END -->\n";
   const apply = (...flags) => JSON.parse(run(process.execPath, [setup, "--target", temp, "--json", ...flags], temp).stdout);
   try {
     run("git", ["init", "-b", "main"], temp);
-    assert.equal(apply().adapters["CLAUDE.md"], "not-needed");
-    await assert.rejects(readFile(claude, "utf8"));
-    const again = apply();
-    assert.equal(again.adapters["CLAUDE.md"], "not-needed");
-    assert.equal(again.changesRequired, false);
-
-    // An earlier install left an import-only CLAUDE.md.
-    await writeFile(claude, importOnly);
-    const preview = apply("--check");
-    assert.equal(preview.adapters["CLAUDE.md"], "would-remove");
-    assert.equal(preview.changesRequired, true);
-    assert.equal(await readFile(claude, "utf8"), importOnly);
-    assert.equal(apply().adapters["CLAUDE.md"], "removed");
-    await assert.rejects(readFile(claude, "utf8"));
-
-    for (const other of ["CLAUDE.local.md", path.join(".claude", "CLAUDE.md")]) {
-      await mkdir(path.dirname(path.join(temp, other)), { recursive: true });
-      await writeFile(path.join(temp, other), "# Personal Claude rules\n");
+    for (const companion of [null, "CLAUDE.local.md", path.join(".claude", "CLAUDE.md")]) {
+      if (companion) await fixtureFile(temp, companion, "# Personal Claude rules\n");
+      assert.equal(apply("--check").adapters["CLAUDE.md"], "would-create");
+      await assert.rejects(readFile(claude, "utf8"), { code: "ENOENT" });
       assert.equal(apply().adapters["CLAUDE.md"], "created");
-      assert.equal(await readFile(claude, "utf8"), importOnly);
+      assert.equal(await readFile(claude, "utf8"), adapter);
+      const again = apply();
+      assert.equal(again.adapters["CLAUDE.md"], "unchanged");
+      assert.equal(again.changesRequired, false);
+      if (companion) await rm(path.join(temp, companion));
       assert.equal(apply().adapters["CLAUDE.md"], "unchanged");
-      await rm(path.join(temp, other));
-      assert.equal(apply().adapters["CLAUDE.md"], "removed");
+      assert.equal(await readFile(claude, "utf8"), adapter);
+      await rm(claude);
     }
+
+    await writeFile(claude, legacy);
+    const preview = apply("--check");
+    assert.equal(preview.adapters["CLAUDE.md"], "would-update");
+    assert.equal(preview.changesRequired, true);
+    assert.equal(await readFile(claude, "utf8"), legacy);
+    assert.equal(apply().adapters["CLAUDE.md"], "updated");
+    assert.equal(await readFile(claude, "utf8"), adapter);
+    assert.equal(apply().adapters["CLAUDE.md"], "unchanged");
   } finally {
     assert.equal(path.dirname(temp), os.tmpdir());
     await rm(temp, { recursive: true, force: true });

@@ -46,7 +46,9 @@ support that is not `blocked`, with a non-empty `artifact` reference or `detail`
 describing the actual review. For example:
 `{ "rung": "written", "artifact": "review/approved.png" }`.
 Validators check the document contract; source labels and exit codes are not
-cryptographic proof. The verifier must inspect artifacts and rerun checks.
+cryptographic proof. The verifier inspects execution provenance, artifacts, hashes, and coverage,
+reusing proven results on the same frozen candidate and running missing,
+edge, or insufficient checks.
 Reruns use a clean checkout or export of the candidate SHA, not the executor's
 working copy; a check that passes only with files outside the commit (beyond
 documented setup) or environment another test left behind is a defect to
@@ -62,10 +64,33 @@ as described in `ops-safety.md`. Reference all applicable checks, including
 independent verdicts and the P0.2 outcome, in the final receipt. Put filled
 copies outside `.aihaus/artifacts/` and retain the technical ledger below.
 
+## Test receipts and promotion reuse
+
+The implementer owns the affected tests and static checks, including at least
+one real integrated check in isolation for a critical path. For each criterion
+record assertions, the exact command, result and exit code, candidate commit
+and tree SHAs, sanitized runtime and OS, and SHA-256 of raw logs. Capture
+provenance from the actual execution environment. Log hash agreement alone
+establishes integrity of bytes and cannot establish provenance or coverage.
+
+Before carrying a proof to a promotion candidate, verify the successful original
+execution and its criterion coverage, then prove one of these with Git objects:
+
+- Identical complete tree SHA.
+- A mechanical bump restricted to authorized version fields and exact old/new
+  values, with every other path, mode and byte unchanged.
+- Disjoint deltas from a common base, each parent approved 3/3 at its frozen
+  SHA, and a promotion tree equal to their clean union including file modes
+  and removals.
+
+Overlap, manual resolution, functional changes, or missing proof require a
+focused test of the affected delta. For AIHAUS Flow, `.github/workflows/package-release.yml`
+runs the full contract regression at release.
+
 ## Technical delivery history
 
 Every completed delivery requires one receipt in the project-owned, versionable
-`.aihaus/history/deliveries.jsonl` in either tracker mode. The designated writer
+.aihaus/history/deliveries.jsonl in either tracker mode. The designated writer
 appends the receipt before closing the delivery. Setup preserves this file and
 leaves it absent until the first append. Each
 append-only line uses `aihaus.delivery-history.v1` and includes `recorded_at`

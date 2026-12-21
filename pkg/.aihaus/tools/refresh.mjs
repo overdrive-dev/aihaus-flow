@@ -292,6 +292,8 @@ function stripAihausManagedBlock(text) {
 function isGeneratedAihausAdapter(relative, text) {
   const normalized = normalize(relative);
   const lower = normalized.toLowerCase();
+  // The root Claude import points to AGENTS.md, which discovery classifies separately.
+  if (lower === "claude.md" && /^@AGENTS\.md(?:\r?\n)?$/.test(text)) return true;
   if (["agents.md", "agents.override.md", "claude.md"].includes(lower)) {
     return text.includes(managedBlockStart) && stripAihausManagedBlock(text).trim() === "";
   }

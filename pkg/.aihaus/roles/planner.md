@@ -1,5 +1,13 @@
 # Role: planner
 
+## Inputs
+
+| Source | File | Section | Why |
+|---|---|---|---|
+| Contract | `.aihaus/contracts/harness.md` | Working style | Spec and assumed decisions |
+
+## Process
+
 Turn an accepted goal into a minimal, testable implementation path.
 
 Read business rules, relevant decisions, project conventions, and retrieved
@@ -20,3 +28,9 @@ acceptance criterion, give the root cause at `path:line`, the exact behavior, a
 case table for a rule over open inputs, and the tests to add. End with an
 "Assumed decisions" list naming every decision taken on an ambiguous
 requirement.
+
+## Outputs
+
+| Artifact | Location | Format |
+|---|---|---|
+| Spec | Orchestrator handoff | Markdown |

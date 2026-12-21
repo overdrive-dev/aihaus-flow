@@ -1,65 +1,82 @@
-# Upgrade to AIHAUS Flow 1.20.0
+# Upgrade to AIHAUS Flow 1.21.0
 
-Use a pinned 1.20.0 source checkout or, after publication, its release package.
-The repository keeps its effective queue and its own config, memory, cards and
-append-only `.aihaus/history/deliveries.jsonl`. Node.js 22+ and Git are required.
+Use a pinned 1.21.0 source checkout or, once published, its versioned release
+package. Node.js 22+ and Git are required.
 
-| Installed version | What to verify |
-|---|---|
-| 1.3.x | Use `.aihaus/REFRESH.md`. Setup retires `INIT.md`, the legacy init tool and marked host wrappers. |
-| 1.4.x–1.17.x | Review the router and managed directories against the pinned versions. Setup fills missing memory templates and adds five native markers. |
-| 1.18.x | Preserve the active `Task authority: external` marker. Verify that local cards remain available for read-only lookup. |
-| 1.19.x | Preserve `.aihaus/config.json`. Native mode gains five `.gitkeep` markers. External mode declares `queue: null` and preserves local history. |
+## Upgrade from 1.20.0
 
-## Preflight and apply
+1. Pause writers and snapshot tracked and untracked project state. Record the
+   old package ref, tracker mode, and provider. Keep config, local kanban,
+   project memory, extensions, history, and filled execution documents.
+2. From the consumer Git root, run
+   `node <pinned-1.21.0-source>/pkg/setup.mjs --target . --check --json`.
+   A release package provides the equivalent `aihaus init --target . --check --json`.
+   Compare local files against both pinned versions before applying the upgrade.
+3. Review preserved local content and resolve any collision before writing.
+   Move conflicting content to a project-owned location and verify its bytes.
+   Apply by repeating the preview without `--check`. Setup writes the generated
+   manifests atomically before `.aihaus/VERSION` at completion.
+4. Review AGENTS.md and the required root CLAUDE.md, which contains only
+   `@AGENTS.md`. Setup converts the old import-only marked adapter to this line.
+   For a root file with project rules, review the migrated fragments under
+   `.claude/aihaus-flow-legacy/` together with AGENTS.md and save
+   `.aihaus/backups/icm/CLAUDE.md` with the upgrade snapshot.
+   Setup refuses ambiguous imports and untracked Claude rules excluded by Git.
+   Migrate those rules manually while preserving their visibility, including
+   the exclusions from .gitignore and .git/info/exclude.
+5. Rerun the preview and require `changesRequired: false`. Run
+   `node .aihaus/tools/icm-verify.mjs --repo . --json` and
+   `node .aihaus/tools/refresh.mjs --repo . --status --json`. Verify tracker,
+   memory, extensions, task listing, and the ledger if present before resuming.
 
-1. Record the installed version and effective tracker, and capture a
-   recoverable snapshot of managed paths and project state. Pause task and
-   history writers during the switch.
-2. Run `node <pinned-1.20.0-source>/pkg/setup.mjs --target . --check --json`
-   from the consumer repository root. For a release package, use its
-   `aihaus init --target . --check --json` command. Review the proposed changes.
-3. Resolve managed-path collisions before applying. Run the same command
-   without `--check`. Setup writes the manifest by rename and marks completion
-   by writing `.aihaus/VERSION` last.
-4. Run the preview again and require `changesRequired: false` and verification
-   success. Run `node .aihaus/tools/refresh.mjs --repo . --status --json`
-   and check the manifest status and effective tracker. Check task listing
-   and validate the ledger if present before resuming writers.
+With native authority, confirm the five kanban directories and markers.
+With external authority, preserve the exact configuration or accepted legacy
+marker. Existing native cards stay available for read-only lookup and external
+task state stays in its tracker. The installation manifest describes these
+surfaces and retains the exact aihaus.installation.v1 schema accepted by the
+1.20.0 reader. The optional sibling .aihaus/icm-manifest.json records the ICM
+guides and the two project-owned areas. New setup accepts installations whose
+older version has no sibling manifest.
 
-### Managed-path collisions and flow-sync
+## Factory v0.2 compatibility
 
-Setup replaces whole managed directories when they differ or with `--force`.
-On version changes it refuses unknown entries inside managed directories
-(except the retired package tools `init.mjs` and `graph.mjs`) and locally edited content
-occupying a new managed destination, such as a template under `artifacts/`
-or `tools/install-manifest.mjs`. It refuses an invalid or foreign manifest
-before writing, including with `--force`. Move work you own to a project-owned
-location, verify the copy, and preview again. Keep filled checklists and
-receipts outside the managed directory.
+In Factory v0.2 (`1a4147ad`), `inspectFlow` can inspect its known paths with
+the sibling `.aihaus/icm-manifest.json` present. Flow keeps the existing paths
+for the map, refresh, feature room, roles, contracts, and tools.
 
-Before any write, `flow-sync` must compare affected managed paths with the
-pinned installed and incoming packages, including local tracked and untracked
-files. A clean setup preview can still contain a local edit at a shipped path.
-If preservation of extensions or local edits cannot be verified, refuse the
-sync before writing and surface the conflict. Use the same review for manual
-upgrades. Never use `--force` to resolve a collision.
+Factory v0.2 `flow-sync` accepts the `1.19.0` and `1.20.0` markers. In an
+installation marked `1.20.0`, it refuses before writing if the sibling ICM
+manifest is present outside its inventory. Use the pinned setup procedure
+above for 1.21.0. Automated adoption of 1.21.0 through `flow-sync` requires
+a future Factory change.
 
-## Roll back to 1.19.0
+## Roll back to 1.20.0
 
-1. Pause writers. Save current config, memory, cards, history and filled
-   execution documents in a recoverable snapshot. Confirm the effective
-   tracker mode from config or legacy authority.
-2. Preview and run the pinned 1.19.0 installer against the repository root
-   after reviewing managed-path changes. It leaves the 1.20.0
-   `.aihaus/manifest.json` and `.aihaus/artifacts/` in place.
-3. After `.aihaus/VERSION` reports `1.19.0`, move the generated 1.20.0
-   manifest out of the active path so consumers see no stale declaration.
-   Keep or archive the obsolete templates after verifying that any filled
-   documents are preserved. Native markers can stay.
-4. Run the restored refresh and task list before resuming writers. Verify the
-   same effective queue in both modes, unchanged config, memory and cards,
-   and validate `.aihaus/history/deliveries.jsonl` when present. In external
-   mode, confirm that historical file cards remain read-only.
-5. If verification fails, keep writers paused and recover from the snapshot,
-   retaining the latest project state and history.
+1. Pause writers and snapshot current data. In a disposable copy, compare
+   installed package-owned paths to both pinned distributions. Verify that
+   local files inside managed directories have a recoverable copy. The old
+   installer may refuse an unexpected path or replace a whole managed directory.
+2. Keep the compatible .aihaus/manifest.json in place. Compare the ICM
+   manifest and changed or new tools to the reviewed 1.21.0 bytes. Save
+   .aihaus/icm-manifest.json, .aihaus/tools/install-manifest.mjs,
+   .aihaus/tools/icm-verify.mjs, and .aihaus/tools/evidence-reuse.mjs, if present,
+   outside their active paths. The older setup refuses incompatible tool entries.
+3. If CLAUDE.md was migrated, restore the exact old CLAUDE.md and its matching
+   AGENTS.md from the snapshot after comparing any newer project edits. Archive
+   the migration fragments only after preserving any project edits in them.
+   If 1.21.0 created the adapter, restore its previous absence from the snapshot.
+   Keep project extension and memory paths intact.
+4. Preview and apply the pinned 1.20.0 installer. It recreates the 1.20.0
+   manifest and leaves the guides outside its managed directories. Verify
+   version, queue authority, memory and extensions, card listing and history
+   under the restored tools. In external mode also confirm writes to native
+   task state are disabled. Repeat the rehearsed steps on the active repository.
+5. If verification fails, keep writers paused and restore the snapshot before
+   retrying. Compare current project bytes and ledger before resuming writes.
+
+## Earlier releases
+
+For 1.3.x through 1.19.x, capture the existing tracker authority and reconcile
+old bootstrap tools, templates, and managed paths during preview. Preserve
+unverified legacy artifacts until their ownership is established. Consult
+the corresponding pinned release's upgrade instructions for its specific recuo.
