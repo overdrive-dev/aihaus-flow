@@ -3,13 +3,13 @@
 Use the Two Reads Rule: read this room, then the selected role. Follow only
 the applicable Inputs to contract sections and open named task sources as needed.
 
-For a business-visible change, start with the [implementer](../../roles/implementer.md).
+Start with the [implementer](../../roles/implementer.md).
 
 ## Load
 
 - `memory/project/business-rules.md`
-- relevant decisions and context
-- `contracts/evidence.md`; add adversarial review before completion (the quick path loads neither)
+- task acceptance criteria and relevant decisions
+- [verifier](../../roles/verifier.md) for evidence and [reviewer](../../roles/reviewer.md) for adversarial review before completion (skip both on the quick path)
 
 ## Path
 

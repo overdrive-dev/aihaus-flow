@@ -4,12 +4,13 @@ import { opendir, realpath } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { projectOwned } from "./install-manifest.mjs";
-import { assertDirectoryWithin, assertRegularFileWithin, readSafeFile } from "./path-safety.mjs";
+import { assertDirectoryWithin, assertFileOrDirectoryWithin, assertRegularFileWithin, readSafeFile } from "./path-safety.mjs";
 
 const roles = ["implementer", "orchestrator", "planner", "researcher", "reviewer", "verifier"];
 const rooms = ["bugfix", "feature", "research"];
 const maxEntries = 128;
 const maxFileBytes = 128 * 1024;
+const layerPath = /^(?:MAP\.md$|(?:rooms|roles|guides|contracts)(?:\/|$))/;
 
 export function markdownLines(text) {
   return text.replace(/\r\n?/g, "\n").replace(/\n$/, "").split("\n");
@@ -70,13 +71,14 @@ function references(text) {
   for (const line of lines) {
     const visible = line.replace(/(\x60+)([^\x60]*?)\1/g, (_, _delimiters, code) => {
       if (/^(?:[^\s<>]+\.md(?:#[^\s]+)?|(?:[^\s<>]*\/)?roles\/?)$/i.test(code) ||
-          /^(?:pkg\/)?\.aihaus\/[^\s<>]+$/.test(code)) {
+          /^(?:pkg\/)?\.aihaus\/[^\s<>]+$/.test(code) ||
+          (/^[^\s<>]+$/.test(code) && layerPath.test(code.replace(/^(?:\.{1,2}\/)+/, "").split("#")[0]))) {
         targets.push({ raw: code, code: true });
       }
       return "";
     });
     for (const [, angle, plain] of visible.matchAll(/(?:\]\(\s*|\]:\s*)(?:<([^>]+)>|([^\s)>]+))/g)) {
-      targets.push({ raw: angle ?? plain });
+      targets.push({ raw: angle ?? plain, link: true });
     }
     const imported = /^\s*@(\S+)\s*$/.exec(visible);
     if (imported) targets.push({ raw: imported[1] });
@@ -172,15 +174,21 @@ export async function verifyIcm(requestedRoot, { packageLayout = false } = {}) {
     await check(relative, () => assertDirectoryWithin({ root, candidate: path.join(root, relative) }));
   }
 
-  async function edge(from, rawTarget, { section, code = false } = {}) {
+  async function edge(from, rawTarget, { section, code = false, link = false } = {}) {
     if (!section && /^(?:https?:\/\/|mailto:)/i.test(rawTarget)) return;
     const hash = rawTarget.indexOf("#");
     const file = decodeURIComponent(hash < 0 ? rawTarget : rawTarget.slice(0, hash));
     const fragment = hash < 0 ? "" : rawTarget.slice(hash + 1);
     if (/[\\:\u0000-\u001f]/.test(file) || file.startsWith("/")) throw new Error("unsafe target " + rawTarget);
-    const repoRelative = section || file.startsWith(".aihaus/") || file.startsWith("pkg/.aihaus/");
-    const resolved = file ? path.posix.normalize(path.posix.join(repoRelative ? "" : path.posix.dirname(from), file)) : from;
-    const target = (packageLayout && resolved.startsWith(".aihaus/") ? "pkg/" + resolved : resolved).replace(/\/$/, "");
+    const explicitIcm = file.startsWith(".aihaus/") || file.startsWith("pkg/.aihaus/");
+    const fromIcm = from.startsWith(prefix);
+    const fromDirectory = explicitIcm ? "" : path.posix.dirname(from);
+    const local = file ? path.posix.normalize(path.posix.join(fromDirectory, file)).replace(/\/$/, "") : from;
+    // Prefer a document-relative route. Managed documents can also name a layer from the ICM root.
+    const resolved = fromIcm && layerPath.test(file) && !documents.has(local)
+      ? path.posix.normalize(prefix + file).replace(/\/$/, "") : local;
+    const target = packageLayout && (resolved === ".aihaus" || resolved.startsWith(".aihaus/"))
+      ? "pkg/" + resolved : resolved;
     if (target === ".." || target.startsWith("../") || (from === "AGENTS.md" && file.split("/").includes(".."))) {
       throw new Error("target escapes root: " + rawTarget);
     }
@@ -188,11 +196,13 @@ export async function verifyIcm(requestedRoot, { packageLayout = false } = {}) {
     const destination = documents.get(target);
     const history = target.startsWith(prefix + "history/");
     const roleDirectory = from === map && target === prefix + "roles";
-    const projectArea = projectOwned.some((area) => target === prefix + area.slice(".aihaus/".length) ||
-      target.startsWith(prefix + area.slice(".aihaus/".length) + "/"));
+    const boundaryTarget = process.platform === "win32" ? target.toLowerCase() : target;
+    const projectArea = projectOwned.some((area) => boundaryTarget === prefix + area.slice(".aihaus/".length) ||
+      boundaryTarget.startsWith(prefix + area.slice(".aihaus/".length) + "/"));
     if (projectArea) throw new Error("project-owned area cannot be an ICM dependency: " + target);
-    if (from === "AGENTS.md" && !target.startsWith(prefix) && !destination) {
-      if (!(await assertRegularFileWithin({ root, candidate: path.join(root, target) }))) {
+    if (from === "AGENTS.md" && boundaryTarget !== prefix.slice(0, -1) && !boundaryTarget.startsWith(prefix) && !destination) {
+      const inspect = link ? assertFileOrDirectoryWithin : assertRegularFileWithin;
+      if (!(await inspect({ root, candidate: path.join(root, target) }))) {
         throw new Error("missing project target " + target);
       }
       return;
@@ -206,9 +216,12 @@ export async function verifyIcm(requestedRoot, { packageLayout = false } = {}) {
       } else {
         // A code span can name a tool, data file or catalog label without making it an instruction route.
         // Explicit links, role inputs and paths in the instruction layers still require real targets.
-        const layered = /^(?:MAP\.md|(?:rooms|roles|guides|contracts)\/[^/]+(?:\/CONTEXT\.md)?)$/;
+        const layerEntry = /^(?:MAP\.md|(?:rooms|roles|guides|contracts)\/[^/]+(?:\/CONTEXT\.md)?)$/;
+        const layered = (target.startsWith(prefix) && layerEntry.test(target.slice(prefix.length))) ||
+          ((fromIcm || explicitIcm) &&
+            layerPath.test(file.replace(/^(?:(?:\.{1,2}\/)+|(?:pkg\/)?\.aihaus\/)/, "")));
         const catalogLabel = ["REFRESH.md", "conventions.md", "procedures.md"].includes(file);
-        if (code && (catalogLabel || !layered.test(target.startsWith(prefix) ? target.slice(prefix.length) : ""))) return;
+        if (code && (catalogLabel || !layered)) return;
         throw new Error("unknown ICM target " + target);
       }
     }
@@ -238,7 +251,7 @@ export async function verifyIcm(requestedRoot, { packageLayout = false } = {}) {
   }
 
   for (const [relative, { content }] of documents) {
-    for (const { raw, code } of references(content)) await check(relative, () => edge(relative, raw, { code }));
+    for (const { raw, code, link } of references(content)) await check(relative, () => edge(relative, raw, { code, link }));
     if (!canonicalRoles.includes(relative)) continue;
     await check(relative, async () => {
       const headings = sections(content).filter(({ level }) => level === 2).map(({ title }) => title);

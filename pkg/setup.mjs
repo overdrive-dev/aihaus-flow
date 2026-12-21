@@ -535,6 +535,7 @@ async function upsertManagedBlock(file, body, { check = false, before = "", afte
 async function planClaudeImport(root, check) {
   const file = path.join(root, "CLAUDE.md");
   const current = await readSafeFile(root, file, { maxBytes: 128 * 1024 });
+  const ignored = findGitIgnoredPaths(root, ["CLAUDE.md"], { required: true }).has("CLAUDE.md");
   const agents = { limit: 50 };
   const adapter = "@AGENTS.md";
   const legacyAdapter = `${startMarker}\n${adapter}\n${endMarker}`;
@@ -563,8 +564,7 @@ async function planClaudeImport(root, check) {
       if (legacyBlock && legacyBlock !== adapter && /^@/m.test(legacyBlock)) {
         throw new Error("CLAUDE.md contains a custom managed import; review it before retrying");
       }
-      if (parts.some((part) => part.trim()) &&
-          findGitIgnoredPaths(root, ["CLAUDE.md"], { required: true }).has("CLAUDE.md")) {
+      if (ignored && parts.some((part) => part.trim())) {
         throw new Error("CLAUDE.md is ignored by Git and contains project instructions; migrate them manually while preserving their exclusion");
       }
       for (const [i, part] of parts.entries()) {
@@ -583,6 +583,9 @@ async function planClaudeImport(root, check) {
       planned.push([".aihaus/backups/icm/CLAUDE.md", current.bytes]);
       status = "updated";
     }
+  }
+  if (ignored) {
+    throw new Error("CLAUDE.md is ignored by Git; update the ignore rules before setup so the required adapter can be tracked");
   }
   const missing = [];
   for (const [relative, bytes] of planned) {

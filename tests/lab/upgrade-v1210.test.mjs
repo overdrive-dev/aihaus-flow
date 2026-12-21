@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { link, mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { link, mkdir, mkdtemp, readFile, readdir, rename, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -155,7 +155,45 @@ test("greenfield rejects linked root adapters before writes", () => fixture(asyn
   assert.equal(await readFile(adapter, "utf8"), "@AGENTS.md\n");
 }));
 
+async function snapshot(repo) {
+  const entries = await readdir(repo, { recursive: true, withFileTypes: true });
+  const paths = entries.map((entry) => [path.relative(repo, path.join(entry.parentPath, entry.name)), entry]);
+  paths.sort(([left], [right]) => left.localeCompare(right));
+  return Promise.all(paths.map(async ([relative, entry]) =>
+    [relative, entry.isFile() ? await readFile(path.join(repo, relative)) : null]));
+}
+
+test("a greenfield Claude adapter is tracked and works in a clean clone", () => fixture(async ({ lab, repo, run, setup }) => {
+  assert.equal(setup(current, "--check").adapters["CLAUDE.md"], "would-create");
+  assert.equal(setup(current).adapters["CLAUDE.md"], "created");
+  run("git", ["add", "-A"]);
+  assert.equal(run("git", ["ls-files", "--error-unmatch", "--", "CLAUDE.md"]).trim(), "CLAUDE.md");
+  run("git", ["-c", "user.name=aihaus", "-c", "user.email=aihaus@local.invalid",
+    "-c", "commit.gpgsign=false", "commit", "-qm", "Install AIHAUS Flow"]);
+  const clone = path.join(lab, "clone");
+  run("git", ["clone", "--local", repo, clone]);
+  const result = JSON.parse(run(process.execPath,
+    [path.join(clone, ".aihaus/tools/icm-verify.mjs"), "--repo", clone, "--json"], clone));
+  assert.equal(result.ok, true, result.errors.join("\n"));
+}));
+
 for (const exclusion of [".gitignore", ".git/info/exclude"]) {
+  test("setup refuses an ignored required Claude adapter via " + exclusion, () => fixture(async ({ repo, run }) => {
+    await put(repo, exclusion, "/CLAUDE.md\n");
+    await put(repo, "AGENTS.md", "# Project rules\r\nPreserve existing bytes.\r\n");
+    const adapter = path.join(repo, "CLAUDE.md");
+    for (const present of [false, true]) {
+      if (present) await put(repo, "CLAUDE.md", "@AGENTS.md\n");
+      const before = await snapshot(repo);
+      for (const args of [["--check"], [], ["--force"]]) {
+        const error = run(process.execPath, [current, "--target", repo, "--json", ...args], repo, 2);
+        assert.match(error, /CLAUDE\.md is ignored by Git.*required adapter can be tracked/);
+        assert.deepEqual(await snapshot(repo), before);
+        if (!present) await assert.rejects(readFile(adapter), { code: "ENOENT" });
+      }
+    }
+  }));
+
   test("Claude migration refuses local rules excluded by " + exclusion, () => fixture(async ({ repo, run, setup }) => {
     setup(current);
     const claude = Buffer.from("# Local Claude rules\r\nKeep these private.\r\n");

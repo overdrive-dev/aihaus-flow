@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { cp, mkdtemp, mkdir, readFile, rm, rmdir, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -100,7 +101,45 @@ test("ICM verifies installed and source layouts and rejects boundary violations"
         }
       });
     }
+    const room = ".aihaus/rooms/feature/CONTEXT.md";
+    const roomText = await content(room);
+    for (const [reference, expected] of [
+      ["\x60contracts/evidence.md\x60", /DAG jump L1 -> L3/],
+      ["\x60../../contracts/evidence.md\x60", /DAG jump L1 -> L3/],
+      ["[Evidence](contracts/evidence.md)", /DAG jump L1 -> L3/],
+      ["\x60contracts/missing.md\x60", /unknown ICM target \.aihaus\/contracts\/missing\.md/],
+      ["\x60MAP.md\x60", /DAG return L1 -> L1/],
+    ]) {
+      await set(room, roomText + "\n" + reference + "\n");
+      const result = spawnSync(process.execPath,
+        [path.join(repo, ".aihaus/tools/icm-verify.mjs"), "--repo", repo, "--json"], { encoding: "utf8" });
+      assert.ifError(result.error);
+      assert.equal(result.status, 2, result.stderr || result.stdout);
+      assert.match(JSON.parse(result.stdout).errors.join("\n"), expected);
+    }
+    await set(room, roomText.replace("../../roles/implementer.md", "roles/implementer.md"));
+    assert.equal((await verifyIcm(repo)).ok, true);
+    await set(room, roomText);
+
     const agents = await content("AGENTS.md");
+    await mkdir(path.join(repo, "docs"));
+    await set("AGENTS.md", agents + "\n[Directory](docs/)\n[Directory](docs)\n");
+    assert.equal((await verifyIcm(repo)).ok, true);
+    const symlinkType = process.platform === "win32" ? "junction" : "dir";
+    await symlink(path.join(repo, "docs"), path.join(repo, "linked-inside"), symlinkType);
+    await symlink(path.dirname(repo), path.join(repo, "linked-outside"), symlinkType);
+    for (const [target, expected] of [
+      ["missing-dir/", /missing project target missing-dir/],
+      ["linked-inside/", /refusing symbolic link: linked-inside/],
+      ["linked-outside", /refusing symbolic link: linked-outside/],
+      ["docs/../docs", /target escapes root/],
+      [".aihaus/", /unknown ICM target \.aihaus/],
+      [".aihaus/memory/project/", /project-owned area/],
+    ]) {
+      await set("AGENTS.md", agents + "\n[Directory](" + target + ")\n");
+      assert.match((await verifyIcm(repo)).errors.join("\n"), expected);
+    }
+    await rmdir(path.join(repo, "docs"));
     await set("AGENTS.md", agents + "\n~~~md\n[Example](.aihaus/contracts/harness.md)\n\x60.aihaus/contracts/harness.md\x60\n~~~\n");
     assert.equal((await verifyIcm(repo)).ok, true);
     await symlink(path.dirname(repo), path.join(repo, "docs"), process.platform === "win32" ? "junction" : "dir");
@@ -112,6 +151,11 @@ test("ICM verifies installed and source layouts and rejects boundary violations"
     await set(".aihaus/history/delivery.md", "# Historical only\n");
     const role = ".aihaus/roles/implementer.md";
     const original = await readFile(path.join(repo, role), "utf8");
+    for (const target of ["../contracts/harness.md", "contracts/harness.md"]) {
+      await set(role, original.replace(".aihaus/contracts/harness.md", target));
+      const result = await verifyIcm(repo);
+      assert.equal(result.ok, true, result.errors.join("\n"));
+    }
     await set(role, original + "\n[Audit log](../history/delivery.md)\n");
     assert.equal((await verifyIcm(repo)).ok, true);
     await set(role, original.replace(".aihaus/contracts/harness.md", ".aihaus/history/delivery.md"));

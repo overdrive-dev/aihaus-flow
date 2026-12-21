@@ -65,7 +65,7 @@ function assertRegularFile(info, label, rejectHardLinks) {
   }
 }
 
-async function inspectPathWithin({ root, candidate, directory, rejectHardLinks }) {
+async function inspectPathWithin({ root, candidate, directory, allowDirectory, rejectHardLinks }) {
   const relative = path.relative(root, candidate);
   const parts = relative.split(path.sep);
   if (!relative || parts[0] === ".." || path.isAbsolute(relative)) {
@@ -84,7 +84,7 @@ async function inspectPathWithin({ root, candidate, directory, rejectHardLinks }
     const label = path.relative(root, current);
     if (info.isSymbolicLink()) throw new Error("refusing symbolic link: " + label);
     if (!directory && index === parts.length - 1) {
-      assertRegularFile(info, label, rejectHardLinks);
+      if (!(allowDirectory && info.isDirectory())) assertRegularFile(info, label, rejectHardLinks);
     } else if (!info.isDirectory()) {
       throw new Error("expected a directory: " + label);
     }
@@ -96,6 +96,10 @@ async function inspectPathWithin({ root, candidate, directory, rejectHardLinks }
 
 export function assertRegularFileWithin({ root, candidate, rejectHardLinks = true }) {
   return inspectPathWithin({ root, candidate, directory: false, rejectHardLinks });
+}
+
+export function assertFileOrDirectoryWithin({ root, candidate }) {
+  return inspectPathWithin({ root, candidate, allowDirectory: true, rejectHardLinks: true });
 }
 
 export function assertDirectoryWithin({ root, candidate }) {

@@ -103,7 +103,7 @@ Autonomy, `ops-safety.md`, and these rules. The task records who implemented, wh
   and continue. Technical mechanics follow `conventions.md` and are not listed. Every judgment pass's brief includes the list, the reviewer checks each
   decision against the request, and the result reports the list so the user can overturn any decision. Ambiguity that no reasonable reading resolves, or
   that needs owner authority, is a business-rule question instead.
-- Specs that drive executors. A read-only planner (profile planner model) returns the spec as `roles/planner.md` describes; the orchestrator saves it, and
+- Specs that drive executors. A read-only planner (profile planner model) returns the spec; the orchestrator saves it, and
   the task links it by path and revision. Before any dispatch, a judgment pass reviews the spec; its findings return to the planner in a fresh context, at
   most two cycles of pre-code spec review. If the spec still does not pass after two cycles, the affected work pauses and the orchestrator escalates the
   ambiguity to the owner of that decision. Executors (profile executor model) implement the packets in parallel, each in its own files, running their own
