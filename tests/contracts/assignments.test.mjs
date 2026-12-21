@@ -1045,8 +1045,8 @@ test("1.10.0 changelog documents migration and opt-out", async () => {
   );
 });
 
-test("maintainer repository has no root CLAUDE.md, so Claude reads AGENTS.md", async () => {
-  await assert.rejects(text(path.join(root, "CLAUDE.md")), { code: "ENOENT" });
+test("maintainer repository imports AGENTS.md through a one-line CLAUDE.md", async () => {
+  assert.equal(await text(path.join(root, "CLAUDE.md")), "@AGENTS.md\n");
 });
 
 test("refresh template hashes match the project memory templates", async () => {
