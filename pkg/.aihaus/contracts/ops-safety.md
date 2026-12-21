@@ -25,3 +25,35 @@ open indefinitely. It records intent, not approval, so the gate stays advisory.
 This tool, hooks, and instruction files are not a sandbox or privilege boundary.
 Least-privilege credentials, environment isolation, and provider controls remain
 mandatory.
+
+## Calibrate operational findings
+
+Issue `NO-GO` (`blocked`) only for a new or irreparable critical risk or
+for owner-reserved matters / Peneira 2 without the owner's approval. Critical
+risks include data loss or corruption, actual exposure of secrets or PII,
+a production outage without a ready rollback, or demonstrated impact on
+production or neighboring services.
+
+For pre-existing debt that the intervention neither introduced nor worsened,
+issue `GO com ressalvas` and let the intervention proceed once the applicable
+approval and containment requirements are met. Add one line per finding:
+
+`Backlog sugerido: [título curto | severidade/origem | arquivo/recurso | risco]`
+
+The literal markers `GO com ressalvas`, `NO-GO`, and
+`Backlog sugerido: [título curto | severidade/origem | arquivo/recurso | risco]`
+are intentionally retained in the Brazilian Portuguese adapter format for
+compatibility. Identify the location using only a path or resource reference.
+Keep secret values and PII out of the entire line.
+
+Calibrate severity by environment. In `dev` and `staging`, verify isolation,
+no exposure of secrets, no impact on production or critical shared resources,
+and a documented rollback. Minor performance or resource differences without
+concrete harm go to follow-up. Apply the strictest scrutiny to `production`
+and to interventions that affect production or its shared resources.
+Assess `staging` as a distinct environment from `dev`. Staging, production,
+destructive, and secret-touching actions still require explicit human approval
+and external containment.
+
+Apply **Delta-Only scope** after the first audit round. Verify closure of
+earlier critical blockers and check the adjustment for new critical risk.

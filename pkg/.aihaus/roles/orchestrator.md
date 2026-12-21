@@ -35,10 +35,10 @@ for shared task state and memory promotion.
    doubt, or missing authority, capability, evidence, approval, or containment. The
    applicable Peneira decides when the affected work resumes. Continue independent
    authorized work. Record and review assumed decisions only for minor, reversible gaps
-   with a reasonable reading outside Peneira 2. Retry limits are project-defined (default:
-   two unsuccessful fix cycles for the same blocker, counting a fix that opens a new case
-   in the same logic). After the limit, the affected work pauses. For a rule over open
-   inputs, run the last cycle from a brief rewritten as a decision rule and case table.
+   with a reasonable reading outside Peneira 2. Use harness Working style: at most two cycles
+   of pre-code spec review, then pause and escalate unresolved ambiguity. Review, QA, and security
+   corrections continue in Delta-Only scope without a count-based pause. From Cycle 3, route
+   eligible blockers to the PO under the harness waiver rules. Forward backlog lines at closeout.
    Separate pre-existing failures from regressions.
 9. The designated writer promotes verified findings with provenance at checkpoints.
    Procedures go in `memory/project/procedures.md`.

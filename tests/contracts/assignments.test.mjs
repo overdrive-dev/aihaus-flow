@@ -134,13 +134,13 @@ test("harness contract names the two coordination levels and delegation fields",
       "After all packets, the orchestrator runs the full deterministic suite",
       "one rework from its output",
       "a final judgment pass then reviews the candidate SHA",
-      "Past either limit, the affected work pauses",
+      "after two cycles, the affected work pauses",
       "Review fixes run in a fresh context",
       "an executor or a new session briefed with the candidate diff and the findings",
       "never by resuming the authoring session",
       "counts as resuming",
       "A spec amended after its review, by anyone, needs a new spec review",
-      "count across runs against their limits",
+      "records spec and correction cycles separately on the task and carries each count across runs",
       "Spec reviews, their verdict receipts, and rechecks follow `adversarial-review.md`",
       "A task runs to completion and stops only for a business-rule question",
       "before the first remote write without authorization",
@@ -365,21 +365,165 @@ test("orchestrator role carries the start/resume loop", async () => {
       "post-merge procedure",
       "preserve unmerged work",
       "continue independent authorized work",
-      "two unsuccessful fix cycles",
+      "at most two cycles of pre-code spec review",
       "pre-existing failures from regressions",
       "provenance",
       "procedures.md",
       "failed status read is unknown",
       "decision rule and a case table",
-      "counting a fix that opens a new case",
-      "brief rewritten as a decision rule",
-      "affected work pauses",
+      "corrections continue in Delta-Only scope without a count-based pause",
+      "pause and escalate unresolved ambiguity",
       "never act on it",
       "Choose how to carry out the request (harness, Working style): plan directly when scope is known",
     ],
     "orchestrator role",
   );
   assert.ok(lineCount(role) <= 50, "orchestrator role must stay compact");
+});
+
+test("pre-code spec review pauses and escalates after at most two cycles", async () => {
+  const harness = await text(path.join(packageRoot, "contracts", "harness.md"));
+  assertAnchors(harness, [
+    "at most two cycles of pre-code spec review",
+    "after two cycles, the affected work pauses and the orchestrator escalates the ambiguity to the owner of that decision",
+    "needs a new spec review within the same cycle limit",
+  ], "harness contract");
+  const role = await text(path.join(packageRoot, "roles", "orchestrator.md"));
+  assertAnchors(role, [
+    "at most two cycles of pre-code spec review, then pause and escalate unresolved ambiguity",
+  ], "orchestrator role");
+});
+
+test("post-review correction counts never pause work or reopen backlog findings", async () => {
+  const harness = await text(path.join(packageRoot, "contracts", "harness.md"));
+  assertAnchors(harness, [
+    "Review, QA, and security rejection counts never pause correction work",
+    "even after three or more consecutive rejections",
+    "From Cycle 2 onward, continue in Delta-Only scope until the candidate passes",
+    "`[P2]` and `[P3]` findings never block delivery or open a correction cycle",
+    "question under Anti-Chute, the pre-code spec review limit, owner-reserved matters / Peneira 2",
+    "an `ops-safety.md` stop, missing authorization or containment",
+    "before the first remote write without authorization",
+    "Continue independent authorized work",
+  ], "harness contract");
+  const role = await text(path.join(packageRoot, "roles", "orchestrator.md"));
+  assertAnchors(role, [
+    "Anti-Chute (No-Guessing)",
+    "Peneira 2",
+    "Review, QA, and security corrections continue in Delta-Only scope without a count-based pause",
+    "contracts/ops-safety.md",
+    "first remote write",
+  ], "orchestrator role");
+});
+
+test("Cycle 3 routes eligible blockers to the PO with a traceable, limited waiver", async () => {
+  const harness = await text(path.join(packageRoot, "contracts", "harness.md"));
+  assertAnchors(harness, [
+    "From Cycle 3 onward, take any remaining non-`[P0]` blocker outside owner-reserved matters / Peneira 2 to the PO in one focused turn",
+    "fix an unequivocal defect in normal use now or approve promotion with notes through a waiver",
+    "for the candidate SHA in the project's accepted decision record with `decision_ref` and `follow_up_ref`",
+    "A waiver never covers `[P0]` or owner-reserved matters / Peneira 2 and never grants merge permission or operational authorization",
+    "forward every `Backlog sugerido: [título curto | severidade/origem | arquivo/recurso | risco]` line to the PO",
+    "project backlog",
+    "only a path or resource to identify the location and omit secret values and PII",
+  ], "harness contract");
+  assertAnchors(await text(path.join(packageRoot, "roles", "orchestrator.md")), [
+    "From Cycle 3, route eligible blockers to the PO under the harness waiver rules",
+    "Forward backlog lines at closeout",
+  ], "orchestrator role");
+});
+
+test("review severity requires concrete impact and keeps real security and data defects blocking", async () => {
+  const review = await text(path.join(packageRoot, "contracts", "adversarial-review.md"));
+  assertAnchors(review, [
+    "| `[P0]` | Critical defect, security breach, or data loss or corruption. Never accepts a waiver. | `blocked` (`fail`) |",
+    "| `[P1]` | Real defect affecting a normal user or operator flow and caused by the new diff, or a confirmed security or data integrity finding introduced, exposed, or aggravated by the diff as defined below. | `blocked` (`fail`) |",
+    "| `[P2]` | Non-blocking edge case or pre-existing debt outside the diff. | `ship-with-changes` (`pass_with_notes`) |",
+    "| `[P3]` | Minor suggestion or nit, such as a style or clarity improvement. | `ship-with-changes` (`pass_with_notes`) |",
+    "**Anti-inflation.** Require real impact in a normal user or operator flow caused by the new diff for `[P1]`, except for security and data integrity findings introduced, exposed, or aggravated by the diff",
+    "An unlikely compound accidental scenario, a typing or paste edge case, residual rounding, a minor UI label, and pre-existing debt outside the diff are `[P2]`, never `[P1]`",
+    "secrets, PII, cross-tenant leakage, auth bypass, RLS bypass, webhook bypass, permission bypass, injection, SSRF, or deliberate exploitation (a `security/threat path`)",
+    "or any real data corruption, is always a blocking `[P0]` or `[P1]` when introduced, exposed, or aggravated by the diff. Never downgrade such a finding to `[P2]`",
+    "An underlying weakness that predates the diff still blocks if the diff exposes it through a new path, broadens its reach, or aggravates it",
+    "For a pre-existing vulnerability or data integrity defect in untouched code that the diff does not introduce, expose, or aggravate, emit the backlog line below for priority follow-up. Let independent delivery proceed with `ship-with-changes` (`pass_with_notes`) when no other finding blocks it",
+    "Apply the **3-line Reality Test** before issuing any `blocked` verdict",
+    "1. Give a concrete user or operator scenario or threat path showing what the diff introduces, exposes, or aggravates",
+    "2. Describe the concrete failure or harm with reproduction steps or `path:line` evidence",
+    "3. Explain why it cannot safely ship as a `[P2]` follow-up",
+    "For each `[P2]` or `[P3]` finding, let delivery proceed",
+    "Backlog sugerido: [título curto | severidade/origem | arquivo/recurso | risco]",
+    "intentionally in Brazilian Portuguese for adapter compatibility",
+    "Keep secret values and PII out of the entire line",
+    "## Delta-Only scope",
+    "From Cycle 2 onward, recheck closure of earlier `[P0]` and `[P1]` findings and inspect the fix diff for newly introduced `[P0]` or `[P1]` findings",
+    "Do not reopen `[P2]` or `[P3]` findings or raise new theoretical edge cases",
+  ], "adversarial review contract");
+  const permissiveDowngrade = /\b(?:vulnerabilit\w+|security findings?|data corruption)\b[^.!?;\n]*\b(?:may|can|should|must)\s+(?:be\s+)?(?:downgrad\w+|classif\w+|reclassif\w+|lower\w+|treat\w+)\s+(?:to|as)\s+`?\[P2\]/i;
+  assert.doesNotMatch(review.replace(/\s+/g, " "), permissiveDowngrade);
+});
+
+test("reviewer and verifier apply the shared severity and follow-up rules", async () => {
+  for (const role of ["reviewer.md", "verifier.md"]) {
+    assertAnchors(await text(path.join(packageRoot, "roles", role)), [
+      "`[P0]`–`[P3]` matrix in `contracts/adversarial-review.md`",
+      "anti-inflation",
+      "`security/threat path` exception",
+      "3-line Reality Test before blocking",
+      "Delta-Only scope from Cycle 2 onward",
+      "Backlog sugerido: [título curto | severidade/origem | arquivo/recurso | risco]",
+      "ship",
+      "ship-with-changes",
+      "blocked",
+    ], role);
+  }
+});
+
+test("operational audit calibration preserves environment approval and containment", async () => {
+  const safety = await text(path.join(packageRoot, "contracts", "ops-safety.md"));
+  assertAnchors(safety, [
+    "staging/homolog, production, destructive, or secret-touching. Higher risk wins",
+    "Staging, production, destructive, or secret-touching actions require explicit human approval and the appropriate external containment",
+    "online-action-gate.mjs",
+    "the gate stays advisory",
+    "`NO-GO` (`blocked`) only for a new or irreparable critical risk or for owner-reserved matters / Peneira 2 without the owner's approval",
+    "pre-existing debt that the intervention neither introduced nor worsened, issue `GO com ressalvas` and let the intervention proceed",
+    "Backlog sugerido: [título curto | severidade/origem | arquivo/recurso | risco]",
+    "Brazilian Portuguese adapter format for compatibility",
+    "Keep secret values and PII out of the entire line",
+    "In `dev` and `staging`, verify isolation, no exposure of secrets, no impact on production or critical shared resources, and a documented rollback",
+    "strictest scrutiny to `production`",
+    "Assess `staging` as a distinct environment from `dev`",
+    "Staging, production, destructive, and secret-touching actions still require explicit human approval and external containment",
+    "Delta-Only scope** after the first audit round",
+    "Verify closure of earlier critical blockers and check the adjustment for new critical risk",
+  ], "ops-safety contract");
+  const stagingExemption = /\bstaging\b[^.!?;\n]*(?:\bwithout\b|\b(?:waive|skip|bypass)\b|\b(?:does|do) not require\b)[^.!?;\n]*\b(?:human approval|external containment)\b|\bstaging\b[^.!?;\n]*\b(?:human approval|external containment)\b[^.!?;\n]*\b(?:optional|not required)\b/i;
+  assert.doesNotMatch(safety.replace(/\s+/g, " "), stagingExemption);
+});
+
+test("all contracts and roles stay free of private runtime coupling and secret prefixes", async () => {
+  const forbidden = [
+    ["runtime or storage coupling", /§\s*4\b|portfolio_decisoes|OpenBot|SQLite|aihaus_reviews|start_task|message_task|close_task|send_message|aihaus-factory/i],
+    ["private identifiers or paths", /\bagent-|\b(?:dec|run)-(?:\d{8}|YYYYMMDD)|\browid\b|C:[\\/]+Users\b/i],
+    ["private names", /\b(?:Victor|Grupo Nora|Nora (?:Care|Educação|Group|Safe|Capital))\b/i],
+    ["secret prefixes", /\b(?:ghp_|sk-|AKIA|xox[bp]-)|-----BEGIN/],
+  ];
+  for (const directory of ["contracts", "roles"]) {
+    const folder = path.join(packageRoot, directory);
+    for (const file of await readdir(folder)) {
+      const content = await text(path.join(folder, file));
+      for (const [label, pattern] of forbidden) {
+        try {
+          assert.doesNotMatch(content, pattern);
+        } catch {
+          assert.fail(directory + "/" + file + " contains " + label);
+        }
+      }
+    }
+  }
+  assertAnchors(await text(path.join(packageRoot, "contracts", "harness.md")), [
+    '"provider": "linear"',
+  ], "harness contract");
 });
 
 test("implementer and verifier roles carry the review-fix rules", async () => {

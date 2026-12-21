@@ -30,6 +30,64 @@ load crosses it), and goal-backward verification.
 Output confirmed findings by severity, criterion results, commands actually run,
 and one verdict: `ship`, `ship-with-changes`, or `blocked`.
 
+## Finding severity
+
+Use this matrix for review, QA, and security findings. A verdict with no
+findings is `ship`.
+
+| Severity | Finding | Verdict |
+| --- | --- | --- |
+| `[P0]` | Critical defect, security breach, or data loss or corruption. Never accepts a waiver. | `blocked` (`fail`) |
+| `[P1]` | Real defect affecting a normal user or operator flow and caused by the new diff, or a confirmed security or data integrity finding introduced, exposed, or aggravated by the diff as defined below. | `blocked` (`fail`) |
+| `[P2]` | Non-blocking edge case or pre-existing debt outside the diff. | `ship-with-changes` (`pass_with_notes`) |
+| `[P3]` | Minor suggestion or nit, such as a style or clarity improvement. | `ship-with-changes` (`pass_with_notes`) |
+
+**Anti-inflation.** Require real impact in a normal user or operator flow
+caused by the new diff for `[P1]`, except for security and data integrity
+findings introduced, exposed, or aggravated by the diff. An unlikely compound
+accidental scenario, a typing or paste edge case, residual rounding, a minor UI
+label, and pre-existing debt outside the diff are `[P2]`, never `[P1]`, unless
+the security or data integrity exception applies.
+
+**Security and data integrity exception.** A confirmed vulnerability involving
+secrets, PII, cross-tenant leakage, auth bypass, RLS bypass, webhook bypass,
+permission bypass, injection, SSRF, or deliberate exploitation (a
+`security/threat path`), or any real data corruption, is always a blocking
+`[P0]` or `[P1]` when introduced, exposed, or aggravated by the diff. Never
+downgrade such a finding to `[P2]`.
+
+Apply the **3-line Reality Test** before issuing any `blocked` verdict:
+
+1. Give a concrete user or operator scenario or threat path showing what the
+   diff introduces, exposes, or aggravates.
+2. Describe the concrete failure or harm with reproduction steps or `path:line` evidence.
+3. Explain why it cannot safely ship as a `[P2]` follow-up.
+
+For a confirmed security or data integrity exception, identify the candidate
+path that exposes the risk and document the diff's effect on that path. An
+underlying weakness that predates the diff still blocks if the diff exposes it
+through a new path, broadens its reach, or aggravates it.
+
+For a pre-existing vulnerability or data integrity defect in untouched code
+that the diff does not introduce, expose, or aggravate, emit the backlog line
+below for priority follow-up. Let independent delivery proceed with
+`ship-with-changes` (`pass_with_notes`) when no other finding blocks it.
+
+For each `[P2]` or `[P3]` finding, let delivery proceed and emit one line:
+
+`Backlog sugerido: [título curto | severidade/origem | arquivo/recurso | risco]`
+
+This literal marker is intentionally in Brazilian Portuguese for adapter
+compatibility. Identify the location using only a path or resource reference.
+Keep secret values and PII out of the entire line.
+
+## Delta-Only scope
+
+From Cycle 2 onward, recheck closure of earlier `[P0]` and `[P1]` findings
+and inspect the fix diff for newly introduced `[P0]` or `[P1]` findings.
+Do not reopen `[P2]` or `[P3]` findings or raise new theoretical edge cases.
+Bind each verdict to the candidate SHA and apply the recheck rules below.
+
 ## Spec review
 
 When a spec drives executors, review it before dispatch against the request and the
@@ -50,7 +108,8 @@ Record each verdict as a receipt with:
 - task reference;
 - candidate SHA and comparison base; for a plan or spec review, the spec's path
   and revision (commit SHA or content hash) instead;
-- scope: `full`, or `recheck` of named earlier findings;
+- scope: `full`, or `recheck` of named earlier findings. For Delta-Only scope,
+  also identify the fix diff inspected for new blockers;
 - commands run (or verified logs inspected when shell-less), with exit codes;
 - verdict (`ship`, `ship-with-changes`, or `blocked`) and recipient.
 

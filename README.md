@@ -431,9 +431,9 @@ turn one on (Working style in the harness). Whatever it chooses:
   (a purely mechanical one-line fix with no new logic may be applied with
   affected checks rerun and a diff recheck), and rechecks follow
   `adversarial-review.md`.
-- The task runs end to end. It stops only for a business-rule question, a
-  reached limit, a safety pause, or before the first remote write without
-  authorization.
+- The task runs end to end. Pause unresolved pre-code spec review after two
+  cycles. Review, QA, and security corrections have no rejection limit.
+  Decision, safety, and first remote write authorization gates still apply.
 
 The session integrates within Autonomy unless you direct otherwise. Without
 Assignments, the agent selects one room and one primary role per task. Selecting a profile does not switch the running session's
