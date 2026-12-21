@@ -220,10 +220,13 @@ A malformed config or duplicate key in any config object fails with exit
 code 2. Setup preserves the project config
 and never seeds one. Setup and refresh expose `taskTracker` with mode, provider
 and source. External mode deactivates `tools/task.mjs` write commands. Setup
-skips seeding and requiring kanban directories and its README. `task.mjs list`
+skips seeding and requiring kanban directories, `.gitkeep` markers and its README.
+In native mode, setup installs missing `.gitkeep` markers in all five statuses. `task.mjs list`
 reports existing Markdown tasks as read-only history in external mode.
 Record the authoritative external task location, acceptance criteria, status
 writer, business-rule questions and evidence in an accepted project decision.
+The generated `.aihaus/manifest.json` describes the installation. Tracker
+configuration and accepted legacy decisions retain their existing precedence.
 
 Completion requires one append-only receipt per delivery in
 `.aihaus/history/deliveries.jsonl`, in either tracker mode. The designated
@@ -250,6 +253,37 @@ Before staging or handing off parallel work, compare changed files to the owned
 scope with `tools/scope-check.mjs`. An explicit allowlist is required; unrelated
 or untracked files fail the check instead of being silently included. Handoffs
 of committed work pass `--base` with the commit the branch started from.
+
+## Promotion queue
+
+Advance every authorized, technically ready PR, card, or batch immediately
+when its applicable gates and independent reviews pass. A pending human
+decision blocks only the item that depends on it. A decision on another item,
+an unrelated publication or release, and implicit priority never hold a ready
+item.
+
+Hold or sequence a ready item behind another only under an explicit instruction
+from the owner or Product Owner (PO), or a proven technical dependency on
+shared code, a shared schema, or a resource occupied by a running operation.
+Record the instruction's source or the dependency's cause and evidence, and
+name the specific affected item.
+
+| Basis recorded for the ready item | Action |
+| --- | --- |
+| No qualifying record | Advance immediately |
+| Explicit owner or PO instruction | Hold the affected item |
+| Proven technical dependency | Hold the affected item |
+
+Keep `staging` and `main` moving while a migration or dependency waits. Route
+only affected cards around the blocker and advance independent clean cards
+through their applicable gates in one PR per round and destination.
+
+Give every wait an owner and deadline. Within 1 hour, the PO and queue owner
+decide whether to release or decouple the prerequisite, or remove the dependent
+card from the current goal. After 2 hours of waiting, park the blocking card
+outside the front of the queue. When it returns, reanchor it on the destination's
+current `HEAD`, recheck affected evidence and conflicts, and include it in a
+subsequent clean batch.
 
 ## Safety
 

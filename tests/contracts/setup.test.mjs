@@ -1,13 +1,191 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmod, cp, link, mkdtemp, mkdir, readFile, readdir, readlink, rm, rmdir, symlink, writeFile } from "node:fs/promises";
+import { chmod, cp, link, mkdtemp, mkdir, readFile, readdir, readlink, rm, rmdir, symlink, unlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const setup = path.join(root, "pkg", "setup.mjs");
+const manifestFile = ".aihaus/manifest.json";
+const trackerConfig = ".aihaus/config.json";
+const kanbanRoot = ".aihaus/memory/kanban";
+const statuses = ["backlog", "todo", "doing", "review", "done"];
+
+async function withFixture(action) {
+  const repo = await mkdtemp(path.join(os.tmpdir(), "aihaus-install-manifest-"));
+  try {
+    run("git", ["init", "-b", "main"], repo);
+    await action(repo);
+  } finally {
+    await rm(repo, { recursive: true, force: true });
+  }
+}
+
+function installFixture(repo, args = [], ok = true) {
+  const result = run(process.execPath, [setup, "--target", repo, "--json", ...args], repo, !ok);
+  assert.equal(result.status, ok ? 0 : 2, result.stderr);
+  return JSON.parse(ok ? result.stdout : result.stderr);
+}
+
+function refreshFixture(repo, args = [], ok = true) {
+  const script = path.join(repo, ".aihaus/tools/refresh.mjs");
+  const result = run(process.execPath, [script, "--repo", repo, "--json", ...args], repo, !ok);
+  assert.equal(result.status, ok ? 0 : 2, result.stderr);
+  return JSON.parse(ok ? result.stdout : result.stderr);
+}
+
+async function fixtureFile(repo, relative, value) {
+  const target = path.join(repo, relative);
+  await mkdir(path.dirname(target), { recursive: true });
+  await writeFile(target, value);
+  return target;
+}
+
+test("manifest bytes, queue markers and a second install are deterministic in native and external modes", () => withFixture(async (repo) => {
+  const first = installFixture(repo);
+  const installed = path.join(repo, manifestFile);
+  const version = (await readFile(path.join(root, "pkg/VERSION"), "utf8")).trim();
+  const common = {
+    schema: "aihaus.installation.v1",
+    flow_version: version,
+    tracker_mode: "native",
+    audit_mode: { dev: "parallel_veto", staging: "parallel_veto", production: "single_go" },
+    templates: {
+      execution_checklist: ".aihaus/artifacts/CHECKLIST-EXECUCAO.md",
+      final_receipt: ".aihaus/artifacts/RECIBO-FINAL.md",
+    },
+    queue: { root: kanbanRoot, directories: statuses },
+  };
+  const nativeBytes = JSON.stringify(common, null, 2) + "\n";
+  assert.equal(await readFile(installed, "utf8"), nativeBytes);
+  for (const status of statuses) {
+    const marker = kanbanRoot + "/" + status + "/.gitkeep";
+    assert.ok(first.verification.required.includes(marker));
+    const packagedMarker = await readFile(path.join(root, "pkg", marker));
+    assert.deepEqual(await readFile(path.join(repo, marker)), packagedMarker);
+  }
+  const state = await projectSnapshot(repo);
+  assert.equal(installFixture(repo).changesRequired, false);
+  assert.equal(installFixture(repo, ["--check"]).changesRequired, false);
+  assert.deepEqual(await projectSnapshot(repo), state);
+
+  const card = await fixtureFile(repo, kanbanRoot + "/doing/card.md", "# Preserve legacy card\n");
+  const ledger = await fixtureFile(repo, ".aihaus/history/deliveries.jsonl", "preserve historical bytes\n");
+  const config = JSON.stringify({ gestor_tarefas: { mode: "external", provider: "linear" } }) + "\n";
+  const configFile = await fixtureFile(repo, trackerConfig, config);
+  await rm(path.join(repo, kanbanRoot, "todo", ".gitkeep"));
+  await rmdir(path.join(repo, kanbanRoot, "todo"));
+  const preview = installFixture(repo, ["--check"]);
+  assert.ok(preview.wouldRefresh.includes(manifestFile));
+  assert.equal(await readFile(installed, "utf8"), nativeBytes);
+
+  const external = installFixture(repo, ["--force"]);
+  assert.equal(external.taskTracker.mode, "external");
+  assert.equal(await readFile(installed, "utf8"), JSON.stringify({ ...common, tracker_mode: "external", queue: null }, null, 2) + "\n");
+  assert.equal(await readFile(configFile, "utf8"), config);
+  assert.equal(await readFile(card, "utf8"), "# Preserve legacy card\n");
+  assert.equal(await readFile(ledger, "utf8"), "preserve historical bytes\n");
+  assert.equal(external.verification.required.some((relative) => relative.startsWith(kanbanRoot)), false);
+  await assert.rejects(readFile(path.join(repo, kanbanRoot, "todo", ".gitkeep")), { code: "ENOENT" });
+  assert.equal(installFixture(repo).changesRequired, false);
+}));
+
+test("refresh keeps tracker authority and never rewrites a missing, invalid or stale manifest", () => withFixture(async (repo) => {
+  installFixture(repo);
+  const version = path.join(repo, ".aihaus/VERSION");
+  const file = path.join(repo, manifestFile);
+  const before = await readFile(file);
+  assert.equal(refreshFixture(repo, ["--status"]).installationManifest.status, "valid");
+  const cases = [
+    ["missing", null],
+    ["invalid", Buffer.from("{broken")],
+    ["stale", Buffer.from(before.toString().replace(/"flow_version": "[^"]+"/, '"flow_version": "0.0.0"'))],
+  ];
+  for (const [status, bytes] of cases) {
+    if (bytes) await writeFile(file, bytes);
+    else await rm(file);
+    for (const flags of [["--dry-run"], ["--status"], []]) {
+      const result = refreshFixture(repo, flags);
+      assert.equal(result.installationManifest.status, status);
+      assert.equal(result.taskTracker.mode, "native");
+      if (bytes) assert.deepEqual(await readFile(file), bytes);
+      else await assert.rejects(readFile(file), { code: "ENOENT" });
+    }
+  }
+  await writeFile(file, before);
+  await fixtureFile(repo, trackerConfig, '{"task_tracker":{"mode":"external","provider":"linear"}}');
+  assert.equal(refreshFixture(repo, ["--status"]).installationManifest.status, "stale");
+  assert.equal(refreshFixture(repo, ["--status"]).taskTracker.mode, "external");
+  assert.deepEqual(await readFile(file), before);
+  assert.equal((await readFile(version, "utf8")).trim(), JSON.parse(before).flow_version);
+}));
+
+test("upgrade refuses managed collisions before any writes, including with --force", () => withFixture(async (repo) => {
+  await fixtureFile(repo, ".aihaus/VERSION", "1.19.0\n");
+  const collisions = [
+    [".aihaus/artifacts/CHECKLIST-EXECUCAO.md", "user checklist"],
+    [".aihaus/artifacts/notes.md", "user notes"],
+    [".aihaus/rooms/feature/extensions/project.md", "user extension"],
+    [".aihaus/tools/install-manifest.mjs", "user code"],
+    [manifestFile, '{"schema":"unrelated"}'],
+  ];
+  for (const [relative, content] of collisions) {
+    const file = await fixtureFile(repo, relative, content);
+    const before = await projectSnapshot(repo);
+    for (const flags of [[], ["--check"], ["--force"]]) {
+      assert.match(installFixture(repo, flags, false).error, /upgrade collision/);
+      assert.deepEqual(await projectSnapshot(repo), before);
+    }
+    await rm(file);
+    if (relative.includes("/extensions/")) await rmdir(path.dirname(file));
+  }
+}));
+
+test("manifest and marker guards refuse hard links, directories, junctions and noncanonical paths", () => withFixture(async (repo) => {
+  installFixture(repo);
+  const manifest = path.join(repo, manifestFile);
+  const marker = path.join(repo, kanbanRoot, "todo", ".gitkeep");
+  const before = await readFile(manifest, "utf8");
+  const witness = await fixtureFile(repo, "linked-target", before);
+
+  for (const file of [manifest, marker]) {
+    const original = await readFile(file);
+    await rm(file);
+    await link(witness, file);
+    for (const flags of [[], ["--check"], ["--force"]]) {
+      assert.match(installFixture(repo, flags, false).error, /hard-linked/);
+    }
+    if (file === manifest) assert.match(refreshFixture(repo, [], false).error, /hard-linked/);
+    assert.equal(await readFile(witness, "utf8"), before);
+    await rm(file);
+    await mkdir(file);
+    assert.match(installFixture(repo, ["--force"], false).error, /regular file|non-regular project memory/);
+    await rmdir(file);
+    await writeFile(file, original);
+  }
+
+  const todo = path.dirname(marker);
+  const localDirectory = await fixtureFile(repo, "local-directory/keep.txt", "preserve");
+  await rm(marker);
+  await rmdir(todo);
+  await symlink(path.dirname(localDirectory), todo, "junction");
+  assert.match(installFixture(repo, ["--force"], false).error, /symbolic link/);
+  assert.equal(await readFile(localDirectory, "utf8"), "preserve");
+  await unlink(todo);
+  await mkdir(todo);
+
+  for (const badPath of ["../outside.md", "/outside.md", "C:/outside.md", ".aihaus/../outside.md"]) {
+    const invalid = JSON.parse(before);
+    invalid.templates.execution_checklist = badPath;
+    const source = JSON.stringify(invalid);
+    await writeFile(manifest, source);
+    assert.match(installFixture(repo, ["--force"], false).error, /upgrade collision/);
+    assert.equal(refreshFixture(repo, []).installationManifest.status, "invalid");
+    assert.equal(await readFile(manifest, "utf8"), source);
+  }
+}));
 
 function run(command, args, cwd, allowFailure = false) {
   const result = spawnSync(command, args, { cwd, encoding: "utf8" });
@@ -31,6 +209,40 @@ async function projectSnapshot(directory, relative = "") {
   }
   return snapshot;
 }
+
+test("a failed atomic manifest replacement leaves VERSION unchanged and can be retried", () => withFixture(async (repo) => {
+  const version = await fixtureFile(repo, ".aihaus/VERSION", "1.19.0\n");
+  const fault = await fixtureFile(repo, "fail-manifest.mjs", [
+    'import fs from "node:fs/promises";',
+    'import { syncBuiltinESMExports } from "node:module";',
+    'const rename = fs.rename;',
+    'fs.rename = (from, to) => {',
+    '  if (to.endsWith("manifest.json")) throw new Error("fixture rename failure");',
+    '  return rename(from, to);',
+    '};',
+    'syncBuiltinESMExports();',
+  ].join("\n"));
+  const failed = run(process.execPath, ["--import", pathToFileURL(fault).href, setup, "--target", repo], repo, true);
+  assert.equal(failed.status, 2);
+  assert.match(failed.stderr, /fixture rename failure/);
+  assert.equal(await readFile(version, "utf8"), "1.19.0\n");
+  await assert.rejects(readFile(path.join(repo, manifestFile)), { code: "ENOENT" });
+  assert.doesNotMatch((await readdir(path.join(repo, ".aihaus"))).join("\n"), /\.tmp$/m);
+  installFixture(repo);
+  const manifest = JSON.parse(await readFile(path.join(repo, manifestFile), "utf8"));
+  assert.equal((await readFile(version, "utf8")).trim(), manifest.flow_version);
+}));
+
+test("setup refuses FIFO entries at generated paths before opening them", { skip: process.platform === "win32" }, () =>
+  withFixture(async (repo) => {
+    installFixture(repo);
+    for (const relative of [manifestFile, kanbanRoot + "/todo/.gitkeep"]) {
+      await rm(path.join(repo, relative));
+      run("mkfifo", [relative], repo);
+      assert.match(installFixture(repo, ["--force"], false).error, /regular file|non-regular project memory/);
+      await rm(path.join(repo, relative));
+    }
+  }));
 
 test("canonical setup is local, idempotent, and preserves project memory", async () => {
   const temp = await mkdtemp(path.join(os.tmpdir(), "aihaus-setup-"));
@@ -598,6 +810,7 @@ test("setup preview reports missing directories and rejects obstructions without
   try {
     run("git", ["init", "-b", "main"], temp);
     run(process.execPath, [setup, "--target", temp], temp);
+    await rm(path.join(temp, kanbanRoot, "todo", ".gitkeep"));
     for (const relative of directories) await rmdir(path.join(temp, relative));
     const before = await projectSnapshot(temp);
     const preview = JSON.parse(run(process.execPath, [setup, "--target", temp, "--check"], temp).stdout);
@@ -615,6 +828,7 @@ test("setup preview reports missing directories and rejects obstructions without
 
     for (const relative of directories) {
       const destination = path.join(temp, relative);
+      if (relative.startsWith(kanbanRoot)) await rm(path.join(destination, ".gitkeep"));
       await rmdir(destination);
       await writeFile(destination, "User-owned obstruction\n");
       const obstructed = await projectSnapshot(temp);

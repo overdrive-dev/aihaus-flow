@@ -5,15 +5,18 @@ import { createHash } from "node:crypto";
 import { cp, lstat, mkdir, readFile, readdir, realpath, rm, rmdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { assertPathWithin, readSafeFile } from "./.aihaus/tools/path-safety.mjs";
+import { manifestPath, versionPath, queueDirectories, queueRoot, templates,
+  installationManifest, readInstallationManifest, readInstalledVersion } from "./.aihaus/tools/install-manifest.mjs";
+import { assertDirectoryWithin, assertPathWithin, assertRegularFileWithin,
+  readSafeFile, replaceSafeFile } from "./.aihaus/tools/path-safety.mjs";
 import { resolveTaskTracker } from "./.aihaus/tools/tracker-config.mjs";
 
 const packageRoot = path.dirname(fileURLToPath(import.meta.url));
 const sourceCheckoutRoot = path.resolve(packageRoot, "..");
 const sourceRoot = path.join(packageRoot, ".aihaus");
-const managedDirectories = ["roles", "rooms", "contracts", "tools"];
+const managedDirectories = ["roles", "rooms", "contracts", "tools", "artifacts"];
 const managedFiles = ["MAP.md", "conventions.md", "REFRESH.md", "THIRD-PARTY-NOTICES.md"];
-const metadataFiles = ["VERSION"];
+const sourceVersionPath = path.join(packageRoot, "VERSION");
 const minimumNodeMajor = 22;
 const retiredArtifacts = [
   ".aih-graph-consent",
@@ -31,7 +34,8 @@ const retiredHostSkills = [
   ".agents/skills/aih-init/SKILL.md",
 ];
 const requiredSurface = [
-  ".aihaus/VERSION",
+  manifestPath,
+  ...Object.values(templates),
   ".aihaus/MAP.md",
   ".aihaus/REFRESH.md",
   ".aihaus/contracts/harness.md",
@@ -40,6 +44,7 @@ const requiredSurface = [
   ".aihaus/rooms/feature/CONTEXT.md",
   ".aihaus/tools/refresh.mjs",
   ".aihaus/tools/history.mjs",
+  ".aihaus/tools/install-manifest.mjs",
   ".aihaus/tools/tracker-config.mjs",
 ];
 const memoryFiles = [
@@ -54,11 +59,8 @@ const memoryFiles = [
   "project/glossary.md",
   "kanban/README.md",
 ];
-const kanbanStatuses = ["backlog", "todo", "doing", "review", "done"];
-const requiredDirectories = [
-  ...kanbanStatuses.map((status) => `.aihaus/memory/kanban/${status}`),
-  ".aihaus/state",
-];
+const kanbanDirectories = queueDirectories.map((status) => `${queueRoot}/${status}`);
+const kanbanMarkers = queueDirectories.map((status) => `kanban/${status}/.gitkeep`);
 const startMarker = "<!-- AIHAUS:START -->";
 const endMarker = "<!-- AIHAUS:END -->";
 const hostAdapterMarker = "<!-- AIHAUS-MANAGED: repository-local-host-adapter-v1 -->";
@@ -123,15 +125,16 @@ function digest(value) {
   return createHash("sha256").update(canonicalBytes(value)).digest("hex");
 }
 
-async function treeManifest(root, relative = "") {
+async function treeManifest(root, relative = "", guard = null) {
   const entries = await readdir(root, { withFileTypes: true });
   const manifest = [];
   for (const entry of entries.sort((left, right) => left.name.localeCompare(right.name))) {
     const childRelative = relative ? `${relative}/${entry.name}` : entry.name;
     const child = path.join(root, entry.name);
+    guard?.(childRelative, entry);
     if (entry.isDirectory()) {
       manifest.push({ path: childRelative, type: "directory" });
-      manifest.push(...await treeManifest(child, childRelative));
+      manifest.push(...await treeManifest(child, childRelative, guard));
     } else if (entry.isFile()) {
       const info = await lstat(child);
       if (!info.isFile()) throw new Error(`refusing non-regular entry in managed directory: ${child}`);
@@ -149,33 +152,50 @@ async function filesEqual(source, destination) {
   return canonicalBytes(left).equals(canonicalBytes(right));
 }
 
-async function directoriesEqual(source, destination) {
-  const [left, right] = await Promise.all([treeManifest(source), treeManifest(destination)]);
-  return JSON.stringify(left) === JSON.stringify(right);
+async function directoriesEqual(source, destination, upgrading) {
+  const incoming = await treeManifest(source);
+  const directory = path.basename(destination);
+  const artifacts = directory === "artifacts";
+  const official = new Map(incoming.map((entry) => [entry.path, entry]));
+  const guard = upgrading || artifacts ? (relative, entry) => {
+    const known = official.get(relative);
+    const retiredTool = directory === "tools" && ["init.mjs", "graph.mjs"].includes(relative) && entry.isFile();
+    if (retiredTool) return;
+    if (!known || entry.isDirectory() !== (known.type === "directory")) {
+      throw new Error(`upgrade collision in .aihaus/${directory}/${relative}; move project content outside managed directories first`);
+    }
+  } : null;
+  const installed = await treeManifest(destination, "", guard);
+  // These names became package-owned in 1.20. An existing identical file is safe.
+  for (const entry of installed) {
+    if ((artifacts || (upgrading && directory === "tools" && entry.path === "install-manifest.mjs")) &&
+        entry.sha256 !== official.get(entry.path)?.sha256) {
+      throw new Error(`upgrade collision in .aihaus/${directory}/${entry.path}; move project content outside managed directories first`);
+    }
+  }
+  return JSON.stringify(incoming) === JSON.stringify(installed);
 }
 
 async function assertDirectoryPath(root, directory) {
-  const checked = await assertPathWithin({ root, candidate: directory, allowRoot: true });
-  let ancestor = checked.candidate;
-  while (await entryKind(ancestor) === "missing") ancestor = path.dirname(ancestor);
-  if (await entryKind(ancestor) !== "directory") {
-    throw new Error(`refusing non-directory parent: ${ancestor}`);
-  }
+  if (directory !== root) await assertDirectoryWithin({ root, candidate: directory });
 }
 
 async function validatePackageSource() {
-  for (const directory of managedDirectories) await treeManifest(path.join(sourceRoot, directory));
+  for (const directory of managedDirectories) {
+    const candidate = path.join(sourceRoot, directory);
+    await assertDirectoryWithin({ root: packageRoot, candidate });
+    await treeManifest(candidate);
+  }
   const files = new Set([
     ...managedFiles.map((file) => path.join(sourceRoot, file)),
-    ...metadataFiles.map((file) => path.join(packageRoot, file)),
-    ...memoryFiles.map((file) => path.join(sourceRoot, "memory", file)),
-    ...requiredSurface.map((file) => path.join(packageRoot, file === ".aihaus/VERSION" ? "VERSION" : file)),
+    sourceVersionPath,
+    ...[...memoryFiles, ...kanbanMarkers].map((file) => path.join(sourceRoot, "memory", file)),
+    ...requiredSurface.filter((file) => file !== manifestPath).map((file) => path.join(packageRoot, file)),
     path.join(packageRoot, "adapters", "router.md"),
     ...hostSkillAdapters.map((adapter) => adapter.source),
   ]);
   for (const file of files) {
-    if (await entryKind(file) !== "file") throw new Error(`missing or non-regular package source: ${file}`);
-    await readFile(file);
+    if (!(await readSafeFile(packageRoot, file))) throw new Error(`missing package source: ${file}`);
   }
 }
 
@@ -199,13 +219,14 @@ async function planManagedFile({ source, destination, root, check, force }) {
   return status;
 }
 
-async function planManagedDirectory({ source, destination, root, check, force }) {
+async function planManagedDirectory({ source, destination, root, check, force, upgrading }) {
   await assertPathWithin({ root, candidate: destination });
   const kind = await entryKind(destination);
   if (!["missing", "directory"].includes(kind)) {
     throw new Error(`refusing non-directory managed surface: ${destination}`);
   }
-  const same = kind === "directory" && await directoriesEqual(source, destination);
+  await assertDirectoryWithin({ root, candidate: destination });
+  const same = kind === "directory" && await directoriesEqual(source, destination, upgrading);
   const status = kind === "missing" ? "created" : !force && same ? "unchanged" : "refreshed";
   if (!check && status !== "unchanged") {
     if (kind === "directory") await rm(destination, { recursive: true, force: true });
@@ -238,7 +259,7 @@ function gitVersion() {
 }
 
 function gitOutput(target, args) {
-  const result = spawnSync("git", ["-C", target, ...args], { encoding: "utf8" });
+  const result = spawnSync("git", ["--no-optional-locks", "-C", target, ...args], { encoding: "utf8" });
   if (result.error || result.status !== 0) return null;
   return result.stdout.trim();
 }
@@ -276,12 +297,12 @@ async function sourceRepositoryRoot() {
 }
 
 async function releaseProvenance(version) {
-  const file = path.join(packageRoot, "RELEASE.json");
-  if (!(await exists(file))) return null;
+  const file = await readSafeFile(packageRoot, path.join(packageRoot, "RELEASE.json"), { maxBytes: 4096 });
+  if (!file) return null;
 
   let release;
   try {
-    release = JSON.parse(await readFile(file, "utf8"));
+    release = JSON.parse(file.bytes.toString("utf8"));
   } catch (error) {
     throw new Error(`invalid RELEASE.json: ${error.message}`);
   }
@@ -309,7 +330,7 @@ async function releaseProvenance(version) {
 }
 
 async function sourceProvenance() {
-  const version = (await readFile(path.join(packageRoot, "VERSION"), "utf8")).trim();
+  const version = (await readFile(sourceVersionPath, "utf8")).trim();
   const release = await releaseProvenance(version);
   if (release) return release;
 
@@ -363,6 +384,7 @@ async function removeRetiredArtifacts(repositoryRoot, { check = false } = {}) {
     if (kind !== "file") {
       throw new Error(`refusing non-regular retired artifact: ${candidate}`);
     }
+    await assertRegularFileWithin({ root: repositoryRoot, candidate });
     matches.push(relative);
     if (!check) await rm(candidate);
   }
@@ -376,8 +398,9 @@ async function removeRetiredHostSkills(repositoryRoot, { check = false } = {}) {
     await assertPathWithin({ root: repositoryRoot, candidate });
     const kind = await entryKind(candidate);
     if (kind !== "file") continue;
-    // only aihaus-managed skills are removed; user-owned files stay untouched
-    if (!(await readFile(candidate, "utf8")).includes(hostAdapterMarker)) continue;
+    // Only aihaus-managed skills are removed; user-owned files stay untouched.
+    const skill = await readSafeFile(repositoryRoot, candidate);
+    if (!skill?.bytes.toString("utf8").includes(hostAdapterMarker)) continue;
     matches.push(relative);
     if (!check) {
       await rm(candidate);
@@ -535,21 +558,30 @@ async function install(target, { check = false, force = false, cachedPreflight =
     git: gitVersion(),
   };
   const repositoryRoot = await assertRepositoryRoot(path.resolve(target));
+  const source = cachedSource ?? await sourceProvenance();
+  const cleanup = await cleanupState(repositoryRoot);
   const taskTracker = await resolveTaskTracker(repositoryRoot);
   const external = taskTracker.mode === "external";
-  const expectedMemory = external ? memoryFiles.filter((file) => file !== "kanban/README.md") : memoryFiles;
-  const expectedDirectories = external ? [".aihaus/state"] : requiredDirectories;
+  const expectedMemory = external ? memoryFiles.filter((file) => file !== "kanban/README.md") : [...memoryFiles, ...kanbanMarkers];
+  const expectedDirectories = external ? [".aihaus/state"] : [...kanbanDirectories, ".aihaus/state"];
+  const previousVersion = await readInstalledVersion(repositoryRoot);
+  const upgrading = previousVersion !== source.version;
+  const currentManifest = await readInstallationManifest(repositoryRoot);
+  if (currentManifest.status === "invalid") {
+    throw new Error(`upgrade collision at ${manifestPath}; preserve the existing file elsewhere before retrying`);
+  }
+  const expectedManifest = Buffer.from(JSON.stringify(installationManifest(source.version, taskTracker.mode), null, 2) + "\n");
+  const manifestStatus = currentManifest.status === "missing" ? "created"
+    : !force && expectedManifest.equals(currentManifest.bytes) ? "unchanged" : "refreshed";
   const destinationRoot = path.join(repositoryRoot, ".aihaus");
   await assertPathWithin({ root: repositoryRoot, candidate: destinationRoot });
-  const destinationKind = await entryKind(destinationRoot);
-  if (!["missing", "directory"].includes(destinationKind)) {
-    throw new Error(`refusing non-directory aihaus destination: ${destinationRoot}`);
-  }
-  if (!check && destinationKind === "missing") await mkdir(destinationRoot, { recursive: true });
+  const destinationExists = await assertDirectoryWithin({ root: repositoryRoot, candidate: destinationRoot });
+  if (!check && !destinationExists) await mkdir(destinationRoot, { recursive: true });
 
   const installed = [
     ...managedFiles.map((file) => `.aihaus/${file}`),
-    ...metadataFiles.map((file) => `.aihaus/${file}`),
+    versionPath,
+    manifestPath,
     ...managedDirectories.map((directory) => `.aihaus/${directory}/`),
   ];
   const managedStatus = new Map();
@@ -565,6 +597,7 @@ async function install(target, { check = false, force = false, cachedPreflight =
         root: destinationRoot,
         check,
         force,
+        upgrading,
       }),
     );
   }
@@ -586,6 +619,17 @@ async function install(target, { check = false, force = false, cachedPreflight =
     ...await removeRetiredHostSkills(repositoryRoot, { check }),
   ];
 
+  const missingDirectories = [];
+  for (const relative of expectedDirectories) {
+    const destination = path.join(repositoryRoot, relative);
+    await assertPathWithin({ root: repositoryRoot, candidate: destination });
+    await assertDirectoryPath(repositoryRoot, path.dirname(destination));
+    if (!(await assertDirectoryWithin({ root: repositoryRoot, candidate: destination }))) {
+      missingDirectories.push(relative);
+      if (!check) await mkdir(destination, { recursive: true });
+    }
+  }
+
   const seeded = [];
   const wouldSeed = [];
   const preserved = [];
@@ -601,7 +645,8 @@ async function install(target, { check = false, force = false, cachedPreflight =
     if (!["missing", "file"].includes(kind)) {
       throw new Error(`refusing non-regular project memory: ${destination}`);
     }
-    if (kind === "missing") {
+    const existing = await assertRegularFileWithin({ root: repositoryRoot, candidate: destination });
+    if (!existing) {
       if (check) {
         wouldSeed.push(`memory/${relative}`);
       } else {
@@ -609,25 +654,10 @@ async function install(target, { check = false, force = false, cachedPreflight =
         await cp(source, destination);
         seeded.push(`memory/${relative}`);
       }
-    } else {
+    } else if (!relative.endsWith("/.gitkeep")) {
       preserved.push(`memory/${relative}`);
     }
   }
-  const missingDirectories = [];
-  for (const relative of expectedDirectories) {
-    const destination = path.join(repositoryRoot, relative);
-    await assertPathWithin({ root: repositoryRoot, candidate: destination });
-    await assertDirectoryPath(repositoryRoot, path.dirname(destination));
-    const kind = await entryKind(destination);
-    if (!["missing", "directory"].includes(kind)) {
-      throw new Error(`refusing non-directory required surface: ${destination}`);
-    }
-    if (kind === "missing") {
-      missingDirectories.push(relative);
-      if (!check) await mkdir(destination, { recursive: true });
-    }
-  }
-
   const router = await readFile(path.join(packageRoot, "adapters", "router.md"), "utf8");
   const adapters = {};
   const agentsFile = path.join(repositoryRoot, "AGENTS.md");
@@ -658,22 +688,10 @@ async function install(target, { check = false, force = false, cachedPreflight =
       ...specification.capability,
     };
   }
-  // VERSION goes last so a failed run never pairs a new version with stale files
-  for (const file of metadataFiles) {
-    const destination = path.join(destinationRoot, file);
-    managedStatus.set(
-      `.aihaus/${file}`,
-      await planManagedFile({
-        source: path.join(packageRoot, file),
-        destination,
-        root: destinationRoot,
-        check,
-        force,
-      }),
-    );
-  }
-
-  const source = cachedSource ?? await sourceProvenance();
+  managedStatus.set(manifestPath, manifestStatus);
+  const versionStatus = previousVersion === null ? "created"
+    : !force && await filesEqual(sourceVersionPath, path.join(repositoryRoot, versionPath)) ? "unchanged" : "refreshed";
+  managedStatus.set(versionPath, versionStatus);
   const warnings = [];
   const instructionWarnings = [];
   const override = path.join(repositoryRoot, "AGENTS.override.md");
@@ -742,9 +760,23 @@ async function install(target, { check = false, force = false, cachedPreflight =
     retiredCleanup.length > 0 ||
     adapterChanges ||
     hostChanges;
+  if (!check && manifestStatus !== "unchanged") {
+    await replaceSafeFile(repositoryRoot, path.join(repositoryRoot, manifestPath), expectedManifest);
+  }
   const verification = await verifyInstalledSurface(repositoryRoot, expectedDirectories, expectedMemory);
   if (!check && !verification.ok) {
     throw new Error(`installed surface verification failed: ${verification.missing.join(", ")}`);
+  }
+
+  // VERSION is the last write, including when the manifest or verification fails.
+  const installedVersion = path.join(repositoryRoot, versionPath);
+  if (!check && versionStatus !== "unchanged") {
+    await replaceSafeFile(repositoryRoot, installedVersion, source.version + "\n");
+  }
+  verification.required.unshift(versionPath);
+  if (check && previousVersion === null) {
+    verification.missing.unshift(versionPath);
+    verification.ok = false;
   }
 
   return {
@@ -782,7 +814,7 @@ async function install(target, { check = false, force = false, cachedPreflight =
       instruction: ".aihaus/REFRESH.md",
       contract: ".aihaus/contracts/project-bootstrap.md",
     },
-    cleanup: await cleanupState(repositoryRoot),
+    cleanup,
     warnings,
   };
 }

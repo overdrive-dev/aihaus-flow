@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.20.0 - 2026-12-20
+
+- Scale infrastructure checks by environment. `dev` and `staging` use standard
+  snapshots and a parallel Auditor veto for concrete risks. Production uses
+  verified staging, ready rollback, one consolidated GO and one final check.
+- Keep one execution checklist and one final receipt per intervention. Store
+  completed copies outside the managed directory and retain the delivery ledger.
+- Generate a deterministic installation manifest and install the five queue
+  markers in native mode. External mode preserves historical local records.
+- Advance clean cards independently in one PR per destination and round. Park
+  blockers after two hours and reanchor returning cards on the destination HEAD.
+- Migration: retain severity calibration, the independent 3/3 gate, Delta-Only
+  reviews, eligible Cycle 3+ waivers, P0.2 ownership and `Backlog sugerido`.
+  Preflight managed-path collisions and see the
+  [upgrade and rollback guide](https://github.com/overdrive-dev/aihaus-flow/blob/main/UPGRADE.md).
+
 ## 1.19.0 - 2026-12-14
 
 - Select the native or external task queue in project-owned `.aihaus/config.json`

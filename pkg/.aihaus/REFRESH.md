@@ -21,6 +21,14 @@ manifest facts, layout facts, memory targets, exclusions, and conflicts.
 Sensitive paths are excluded before file content is read. The packet is
 rebuildable state, not canonical memory.
 
+Every mode reports `installationManifest.status` as `valid`, `missing`,
+`invalid` (unexpected JSON or schema), or `stale` (installed version or
+effective tracker mode differs). Missing, invalid or stale manifests are
+advisory and leave normal discovery available. Refresh never creates or
+rewrites the manifest and never follows paths supplied by it. Unsafe or
+oversized manifest files fail with exit code 2 before discovery writes.
+Use the pinned installer to review manifest drift with `--check`.
+
 Check `readyForSynthesis` before continuing. When it is false, the repository
 does not contain authoritative project evidence yet. Preserve every memory
 template and report the blocker. Then either ask the user to add a README,

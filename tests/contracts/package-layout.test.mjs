@@ -101,6 +101,15 @@ test("repository-local host adapters expose only the supported init workflow", a
   assert.ok(codex.split(/\r?\n/).length <= 40);
 });
 
+test("package exposes exactly the two intervention templates", async () => {
+  const artifacts = (await readdir(path.join(packageRoot, "artifacts"))).sort();
+  assert.deepEqual(artifacts, ["CHECKLIST-EXECUCAO.md", "RECIBO-FINAL.md"]);
+  const checklist = await readFile(path.join(packageRoot, "artifacts", artifacts[0]), "utf8");
+  const receipt = await readFile(path.join(packageRoot, "artifacts", artifacts[1]), "utf8");
+  assert.match(checklist, /permissões e acessos[\s\S]*recuar e retirar/);
+  assert.match(receipt, /SHA verificado e versão[\s\S]*Saúde[\s\S]*Backlog sugerido[\s\S]*P0\.2[\s\S]*deliveries\.jsonl/);
+});
+
 test("legacy orchestration surfaces are absent from the canonical package", async () => {
   for (const directory of [
     "agents",

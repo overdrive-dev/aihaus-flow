@@ -57,6 +57,11 @@ whose evidence names its verdict receipt, as an artifact or in `detail`. An
 optional `commit` field on the document or a rung is unvalidated metadata: it
 does not prove the evidence applies to that commit.
 
+For interventions and batches, use one execution checklist and one final receipt
+as described in `ops-safety.md`. Reference all applicable checks, including
+independent verdicts and the P0.2 outcome, in the final receipt. Put filled
+copies outside `.aihaus/artifacts/` and retain the technical ledger below.
+
 ## Technical delivery history
 
 Every completed delivery requires one receipt in the project-owned, versionable

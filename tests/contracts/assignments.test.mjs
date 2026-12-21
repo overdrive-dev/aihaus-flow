@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -501,6 +501,177 @@ test("operational audit calibration preserves environment approval and containme
   assert.doesNotMatch(safety.replace(/\s+/g, " "), stagingExemption);
 });
 
+test("migration contract carries the steps and decision points for both audit modes", async () => {
+  const safety = await text(path.join(packageRoot, "contracts", "ops-safety.md"));
+  const migration = safety.slice(safety.indexOf("## Migration and release"), safety.indexOf("## Calibrate operational findings"));
+  assertAnchors(migration, [
+    "`dev` and `staging` (`parallel_veto`), verify that a standard snapshot is available, pause briefly, apply, then check health and the applicable digest",
+    "If a check fails, follow the planned simple rollback or fix forward and recheck health",
+    "omits long synthetic rehearsals and extra encrypted volumes for artifacts without secrets or PII",
+    "with no intermediate or start-of-execution GO",
+    "only for actual data loss or corruption, actual secret or PII exposure, demonstrated impact on production or a neighboring service, or an owner-reserved action without prior approval",
+    "separate from the independent 3/3 gate",
+    "In `production` (`single_go`), obtain explicit approval from the authority holder, verify staging and have rollback ready before one consolidated GO",
+    "Apply and perform one final check of health and the applicable digest",
+    "Follow the approved rollback plan if the final check fails",
+  ], "migration decision sequence");
+
+  const lab = await mkdtemp(path.join(os.tmpdir(), "aihaus-migration-"));
+  const live = path.join(lab, "data.json");
+  const snapshot = path.join(lab, "snapshot.json");
+  const checksum = async (file) => createHash("sha256").update(await readFile(file)).digest("hex");
+  const healthy = async () => Number.isInteger(JSON.parse(await readFile(live, "utf8")).rows);
+  try {
+    await writeFile(live, '{"rows":1}');
+    const initial = await checksum(live);
+    await copyFile(live, snapshot);
+    assert.equal(await checksum(snapshot), initial);
+
+    // Dev/staging parallel audit allows the brief write window. A failed
+    // health check here is resolved using the planned forward correction.
+    await writeFile(live, '{"rows":null}');
+    assert.equal(await healthy(), false);
+    await writeFile(live, '{"rows":2}');
+    assert.equal(await healthy(), true);
+    const stagingDigest = await checksum(live);
+    assert.notEqual(stagingDigest, initial);
+    assert.equal(await checksum(snapshot), initial);
+
+    // Production uses the verified staging digest, a ready rollback and one
+    // consolidated authorization. A damaged result fails the final check.
+    await copyFile(snapshot, live);
+    assert.equal(await checksum(live), initial);
+    await writeFile(live, '{"rows":null}');
+    assert.equal(await healthy() && await checksum(live) === stagingDigest, false);
+    await copyFile(snapshot, live);
+    assert.equal(await healthy(), true);
+    assert.equal(await checksum(live), initial);
+  } finally {
+    await rm(lab, { recursive: true, force: true });
+  }
+});
+
+test("authorized items advance while another item awaits a human decision", async () => {
+  const harness = await text(path.join(packageRoot, "contracts", "harness.md"));
+  const queue = harness.slice(harness.indexOf("## Promotion queue"), harness.indexOf("## Safety"));
+  assertAnchors(queue, [
+    "Advance every authorized, technically ready PR, card, or batch immediately when its applicable gates and independent reviews pass",
+    "A pending human decision blocks only the item that depends on it",
+    "A decision on another item, an unrelated publication or release, and implicit priority never hold a ready item",
+    "Hold or sequence a ready item behind another only under an explicit instruction from the owner or Product Owner (PO), or a proven technical dependency on shared code, a shared schema, or a resource occupied by a running operation",
+    "Record the instruction's source or the dependency's cause and evidence, and name the specific affected item",
+  ], "promotion readiness");
+  assertAnchors(await text(path.join(packageRoot, "roles", "orchestrator.md")), [
+    "Follow the harness promotion queue.",
+  ], "orchestrator promotion reference");
+
+  const actions = new Map(Array.from(queue.matchAll(/^\| ([^|]+?) \| ([^|]+?) \|$/gm),
+    ([, basis, action]) => [basis, action]));
+  // Use the contract table for the decision, after checking the fixture's scope and record.
+  function promotionAction(item, record) {
+    let basis = "No qualifying record";
+    if (record?.affected === item) {
+      if (["owner", "PO"].includes(record.authority) && record.instruction) {
+        basis = "Explicit owner or PO instruction";
+      } else if (["shared code", "shared schema", "occupied resource"].includes(record.cause) && record.evidence) {
+        basis = "Proven technical dependency";
+      }
+    }
+    return actions.get(basis);
+  }
+
+  const ownerInstruction = { affected: "ready", authority: "owner", instruction: "decision/12" };
+  const dependency = { affected: "ready", cause: "shared schema", evidence: "schema diff for both migrations" };
+  for (const record of [
+    { affected: "waiting", cause: "pending human decision" },
+    { affected: "ready", cause: "unrelated release" },
+    { affected: "ready", cause: "implicit priority" },
+    { ...ownerInstruction, instruction: "" },
+    { ...ownerInstruction, authority: "implementer" },
+    { ...ownerInstruction, affected: "waiting" },
+    { ...dependency, evidence: "" },
+    { ...dependency, affected: "waiting" },
+  ]) {
+    assert.equal(promotionAction("ready", record), "Advance immediately", JSON.stringify(record));
+  }
+  for (const record of [
+    ownerInstruction,
+    { ...ownerInstruction, authority: "PO" },
+    dependency,
+    { ...dependency, cause: "shared code", evidence: "overlapping source diff" },
+    { ...dependency, cause: "occupied resource", evidence: "deployment still running on the shared host" },
+  ]) {
+    assert.equal(promotionAction("ready", record), "Hold the affected item", JSON.stringify(record));
+  }
+
+  const lab = await mkdtemp(path.join(os.tmpdir(), "aihaus-ready-promotion-"));
+  try {
+    const git = (...args) => run("git", args, lab).stdout.trim();
+    git("init", "-b", "staging");
+    git("config", "user.name", "aihaus lab");
+    git("config", "user.email", "aihaus-lab@local.invalid");
+    git("commit", "--allow-empty", "-m", "Initial staging");
+    const initial = git("rev-parse", "HEAD");
+    git("branch", "waiting");
+    git("switch", "-c", "ready");
+    await writeFile(path.join(lab, "ready.txt"), "Gates and independent review passed.\n");
+    git("add", "ready.txt");
+    git("commit", "-m", "Ready independent card");
+    const ready = git("rev-parse", "HEAD");
+    git("switch", "staging");
+    const pending = { affected: "waiting", cause: "pending human decision" };
+    if (promotionAction("ready", pending) === "Advance immediately") {
+      git("merge", "--ff-only", "ready");
+    }
+    assert.equal(git("rev-parse", "staging"), ready);
+    assert.equal(git("rev-parse", "waiting"), initial);
+  } finally {
+    await rm(lab, { recursive: true, force: true });
+  }
+});
+
+test("a waiting migration leaves independent cards eligible and returns against the current destination", async () => {
+  const harness = await text(path.join(packageRoot, "contracts", "harness.md"));
+  const queue = harness.slice(harness.indexOf("## Promotion queue"), harness.indexOf("## Safety"));
+  assertAnchors(queue, [
+    "Keep `staging` and `main` moving while a migration or dependency waits",
+    "advance independent clean cards through their applicable gates in one PR per round and destination",
+    "Give every wait an owner and deadline",
+    "Within 1 hour, the PO and queue owner decide whether to release or decouple the prerequisite, or remove the dependent card",
+    "After 2 hours of waiting, park the blocking card",
+    "reanchor it on the destination's current `HEAD`, recheck affected evidence and conflicts",
+  ], "promotion timeline");
+
+  const lab = await mkdtemp(path.join(os.tmpdir(), "aihaus-promotion-"));
+  try {
+    const git = (...args) => run("git", args, lab).stdout.trim();
+    git("init", "-b", "staging");
+    git("config", "user.name", "aihaus lab");
+    git("config", "user.email", "aihaus-lab@local.invalid");
+    git("commit", "--allow-empty", "-m", "Initial staging");
+    const originalHead = git("rev-parse", "HEAD");
+    git("branch", "waiting-migration");
+
+    // The 1-hour decision removes the dependent from the round, leaving the
+    // independent card in the clean batch while the migration is parked.
+    const decisionAt = Number(/Within (\d+) hour/.exec(queue)[1]) * 60;
+    const parkAt = Number(/After (\d+) hours/.exec(queue)[1]) * 60;
+    assert.ok(decisionAt < parkAt);
+    const cleanBatch = ["independent", "dependent"].filter((card) => card !== "dependent");
+    git("commit", "--allow-empty", "-m", "Staging batch: " + cleanBatch.join(", "));
+    const destinationHead = git("rev-parse", "HEAD");
+    assert.notEqual(destinationHead, originalHead);
+    assert.equal(git("rev-parse", "waiting-migration"), originalHead);
+    git("switch", "waiting-migration");
+    git("merge", "--ff-only", destinationHead);
+    git("commit", "--allow-empty", "-m", "Migration ready after " + (parkAt + 1) + " minutes");
+    assert.equal(git("rev-parse", "HEAD^"), destinationHead);
+    assert.equal(git("log", "-1", "--format=%s", "staging"), "Staging batch: independent");
+  } finally {
+    await rm(lab, { recursive: true, force: true });
+  }
+});
+
 test("all contracts and roles stay free of private runtime coupling and secret prefixes", async () => {
   const forbidden = [
     ["runtime or storage coupling", /§\s*4\b|portfolio_decisoes|OpenBot|SQLite|aihaus_reviews|start_task|message_task|close_task|send_message|aihaus-factory/i],
@@ -678,7 +849,7 @@ test("architecture doc describes two coordination levels and assignments", async
 test("release version is consistent across changelog and README install pin", async () => {
   const version = (await text(path.join(root, "pkg", "VERSION"))).trim();
   const readme = await text(path.join(root, "README.md"));
-  assert.ok(readme.includes(`Current published release (\`v${version}\`)`));
+  assert.ok(readme.includes(`Release install pin for \`v${version}\` (available once published)`));
   assert.ok(readme.includes(`releases/download/v${version}/aihaus-flow-v${version}.tgz`));
   const changelog = await text(path.join(root, "pkg", "CHANGELOG.md"));
   assert.match(changelog, new RegExp(`^## ${escapeRegExp(version)} - `, "m"));

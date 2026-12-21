@@ -101,6 +101,16 @@ test("GitHub Release tarball runs aihaus init without a visible clone", async ()
     assert.equal(installed.source.commit, commit);
     assert.equal(installed.source.pinned, true);
     assert.equal(installed.verification.ok, true);
+    const manifest = JSON.parse(await readFile(path.join(consumer, ".aihaus/manifest.json"), "utf8"));
+    assert.equal(manifest.flow_version, packageVersion);
+    assert.deepEqual(manifest.queue.directories, ["backlog", "todo", "doing", "review", "done"]);
+    for (const status of manifest.queue.directories) {
+      const relative = path.join(manifest.queue.root, status, ".gitkeep");
+      assert.deepEqual(await readFile(path.join(consumer, relative)), await readFile(path.join(root, "pkg", relative)));
+    }
+    for (const template of Object.values(manifest.templates)) {
+      assert.match(await readFile(path.join(consumer, template), "utf8"), /^# /);
+    }
     assert.deepEqual(installed.cleanup, { path: null, pending: false });
     assert.equal(installed.hostCapabilities.claudeCode.invoke, "/aih-refresh");
     assert.equal(installed.hostCapabilities.claudeCode.status, "created");

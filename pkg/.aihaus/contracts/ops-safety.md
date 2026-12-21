@@ -26,9 +26,37 @@ This tool, hooks, and instruction files are not a sandbox or privilege boundary.
 Least-privilege credentials, environment isolation, and provider controls remain
 mandatory.
 
+## Migration and release
+
+In `dev` and `staging` (`parallel_veto`), verify that a standard snapshot is
+available, pause briefly, apply, then check health and the applicable digest.
+If a check fails, follow the planned simple rollback or fix forward and
+recheck health. The standard procedure omits long synthetic rehearsals and
+extra encrypted volumes for artifacts without secrets or PII.
+
+The infrastructure Auditor runs in parallel, with no intermediate or
+start-of-execution GO. The Auditor issues an immediate `STOP` only for actual
+data loss or corruption, actual secret or PII exposure, demonstrated impact on
+production or a neighboring service, or an owner-reserved action without prior
+approval. Record nonblocking findings in the final receipt. The Auditor's
+`STOP` is an operational veto separate from the independent 3/3 gate (technical
+review, QA and security). Required human approval and containment still apply.
+
+In `production` (`single_go`), obtain explicit approval from the authority
+holder, verify staging and have rollback ready before one consolidated GO.
+Apply and perform one final check of health and the applicable digest. Follow
+the approved rollback plan if the final check fails.
+
+Consolidate the permission package and the steps to apply, verify, roll back,
+and withdraw temporary access before execution. Use
+`artifacts/CHECKLIST-EXECUCAO.md` and `artifacts/RECIBO-FINAL.md` as the two
+documents for the whole intervention or batch. Keep filled copies outside
+`.aihaus/artifacts/` because setup replaces managed directories wholesale.
+Use the final receipt for evidence references, notes and P0.2 closeout.
+
 ## Calibrate operational findings
 
-Issue `NO-GO` (`blocked`) only for a new or irreparable critical risk or
+For the consolidated production gate, issue `NO-GO` (`blocked`) only for a new or irreparable critical risk or
 for owner-reserved matters / Peneira 2 without the owner's approval. Critical
 risks include data loss or corruption, actual exposure of secrets or PII,
 a production outage without a ready rollback, or demonstrated impact on
@@ -36,7 +64,8 @@ production or neighboring services.
 
 For pre-existing debt that the intervention neither introduced nor worsened,
 issue `GO com ressalvas` and let the intervention proceed once the applicable
-approval and containment requirements are met. Add one line per finding:
+approval and containment requirements are met. In parallel mode, record the same
+findings in the final receipt without waiting for a GO. Add one line per finding:
 
 `Backlog sugerido: [título curto | severidade/origem | arquivo/recurso | risco]`
 
@@ -57,3 +86,4 @@ and external containment.
 
 Apply **Delta-Only scope** after the first audit round. Verify closure of
 earlier critical blockers and check the adjustment for new critical risk.
+Do not open addenda for new noncritical findings on later rounds.
