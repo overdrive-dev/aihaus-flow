@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmod, cp, link, mkdtemp, mkdir, readFile, readdir, readlink, rm, rmdir, symlink, unlink, writeFile } from "node:fs/promises";
+import { chmod, cp, link, mkdtemp, mkdir, readFile, readdir, readlink, rm, rmdir, stat, symlink, unlink, utimes, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -90,6 +90,59 @@ test("manifest bytes, queue markers and a second install are deterministic in na
   assert.equal(external.verification.required.some((relative) => relative.startsWith(kanbanRoot)), false);
   await assert.rejects(readFile(path.join(repo, kanbanRoot, "todo", ".gitkeep")), { code: "ENOENT" });
   assert.equal(installFixture(repo).changesRequired, false);
+}));
+
+test("setup preserves a current manifest checked out with Git LF or CRLF", () => withFixture(async (repo) => {
+  run("git", ["config", "core.autocrlf", "false"], repo);
+  installFixture(repo);
+  const canonicalManifest = await readFile(path.join(repo, manifestFile), "utf8");
+  assert.match(canonicalManifest, /\n/);
+  assert.doesNotMatch(canonicalManifest, /\r/);
+  run("git", ["add", "--all"], repo);
+  run("git", [
+    "-c", "user.name=AIHAUS Flow test", "-c", "user.email=aihaus-flow-test@local.invalid",
+    "-c", "commit.gpgSign=false", "commit", "-m", "Install package in fixture",
+  ], repo);
+  const commit = run("git", ["rev-parse", "HEAD"], repo).stdout.trim();
+
+  for (const autocrlf of ["false", "true"]) {
+    const clone = path.join(repo, "clone-" + autocrlf);
+    run("git", ["clone", "--config", "core.autocrlf=" + autocrlf, "--config", "core.eol=lf", ".", clone], repo);
+    assert.equal(run("git", ["rev-parse", "HEAD"], clone).stdout.trim(), commit);
+    // Git does not track the empty state directory created by setup.
+    await mkdir(path.join(clone, ".aihaus/state"), { recursive: true });
+    const file = path.join(clone, manifestFile);
+    const bytes = await readFile(file);
+    const expectedCheckout = autocrlf === "true" ? canonicalManifest.replaceAll("\n", "\r\n") : canonicalManifest;
+    assert.deepEqual(bytes, Buffer.from(expectedCheckout));
+
+    await utimes(file, 946684800, 946684800);
+    const modifiedAt = (await stat(file)).mtimeMs;
+    const check = installFixture(clone, ["--check"]);
+    assert.equal(check.changesRequired, false, "core.autocrlf=" + autocrlf);
+    assert.ok(!check.wouldRefresh.includes(manifestFile));
+    const apply = installFixture(clone);
+    assert.equal(apply.changesRequired, false);
+    assert.ok(apply.unchanged.includes(manifestFile));
+    assert.deepEqual(await readFile(file), bytes);
+    assert.equal((await stat(file)).mtimeMs, modifiedAt);
+
+    const force = installFixture(clone, ["--force"]);
+    assert.ok(force.refreshed.includes(manifestFile));
+    assert.equal(await readFile(file, "utf8"), canonicalManifest);
+    assert.notEqual((await stat(file)).mtimeMs, modifiedAt);
+
+    const stale = expectedCheckout.replace(/"flow_version": "[^"]+"/, '"flow_version": "0.0.0"');
+    assert.notEqual(stale, expectedCheckout);
+    await writeFile(file, stale);
+    const drift = installFixture(clone, ["--check"]);
+    assert.equal(drift.changesRequired, true);
+    assert.ok(drift.wouldRefresh.includes(manifestFile));
+    assert.equal(await readFile(file, "utf8"), stale);
+    const repair = installFixture(clone);
+    assert.ok(repair.refreshed.includes(manifestFile));
+    assert.equal(await readFile(file, "utf8"), canonicalManifest);
+  }
 }));
 
 test("refresh keeps tracker authority and never rewrites a missing, invalid or stale manifest", () => withFixture(async (repo) => {

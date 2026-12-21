@@ -572,7 +572,7 @@ async function install(target, { check = false, force = false, cachedPreflight =
   }
   const expectedManifest = Buffer.from(JSON.stringify(installationManifest(source.version, taskTracker.mode), null, 2) + "\n");
   const manifestStatus = currentManifest.status === "missing" ? "created"
-    : !force && expectedManifest.equals(currentManifest.bytes) ? "unchanged" : "refreshed";
+    : !force && canonicalBytes(expectedManifest).equals(canonicalBytes(currentManifest.bytes)) ? "unchanged" : "refreshed";
   const destinationRoot = path.join(repositoryRoot, ".aihaus");
   await assertPathWithin({ root: repositoryRoot, candidate: destinationRoot });
   const destinationExists = await assertDirectoryWithin({ root: repositoryRoot, candidate: destinationRoot });
