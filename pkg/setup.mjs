@@ -5,8 +5,8 @@ import { createHash } from "node:crypto";
 import { lstat, mkdir, readFile, readdir, realpath, rm, rmdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { manifestPath, versionPath, queueDirectories, queueRoot, templates, projectOwned,
-  installationManifest, readInstallationManifest, readInstalledVersion } from "./.aihaus/tools/install-manifest.mjs";
+import { manifestPath, icmManifestPath, versionPath, queueDirectories, queueRoot, templates, projectOwned,
+  installationManifest, icmManifest, readInstallationManifest, readIcmManifest, readInstalledVersion } from "./.aihaus/tools/install-manifest.mjs";
 import { assertDirectoryWithin, assertPathWithin, assertRegularFileWithin,
   readSafeFile, replaceSafeFile, sameFile } from "./.aihaus/tools/path-safety.mjs";
 import { markdownLines } from "./.aihaus/tools/icm-verify.mjs";
@@ -37,6 +37,7 @@ const retiredHostSkills = [
 ];
 const requiredSurface = [
   manifestPath,
+  icmManifestPath,
   ...Object.values(templates),
   ".aihaus/MAP.md",
   ".aihaus/REFRESH.md",
@@ -171,7 +172,7 @@ async function validatePackageSource() {
     ...managedFiles.map((file) => path.join(sourceRoot, file)),
     sourceVersionPath,
     ...[...memoryFiles, ...kanbanMarkers].map((file) => path.join(sourceRoot, "memory", file)),
-    ...requiredSurface.filter((file) => file !== manifestPath).map((file) => path.join(packageRoot, file)),
+    ...requiredSurface.filter((file) => ![manifestPath, icmManifestPath].includes(file)).map((file) => path.join(packageRoot, file)),
     path.join(packageRoot, "adapters", "router.md"),
     historyPath,
     ...hostSkillAdapters.map((adapter) => adapter.source),
@@ -441,13 +442,16 @@ async function removeRetiredHostSkills(repositoryRoot, { check = false } = {}) {
   return matches;
 }
 
-function findGitIgnoredPaths(repositoryRoot, relatives) {
+function findGitIgnoredPaths(repositoryRoot, relatives, { required = false } = {}) {
   if (relatives.length === 0) return new Set();
   const result = spawnSync("git", ["-C", repositoryRoot, "check-ignore", "-z", "--stdin"], {
     encoding: "utf8",
     input: `${relatives.join("\0")}\0`,
   });
-  if (result.error || ![0, 1].includes(result.status)) return new Set();
+  if (result.error || ![0, 1].includes(result.status)) {
+    if (required) throw new Error("could not verify Git ignore rules for " + relatives.join(", "));
+    return new Set();
+  }
   return new Set(result.stdout.split("\0").filter(Boolean).map((entry) => entry.replaceAll("\\", "/")));
 }
 
@@ -474,7 +478,10 @@ async function readManagedText(file) {
   if (info.nlink > 1) {
     throw new Error(`refusing hard-linked managed block file: ${file}`);
   }
-  const raw = await readFile(file);
+  return parseManagedText(await readFile(file), file);
+}
+
+function parseManagedText(raw, file) {
   const current = raw.toString("utf8");
   // a UTF-8 rewrite would corrupt UTF-16 or legacy code-page files
   if (raw.includes(0) || !Buffer.from(current, "utf8").equals(raw)) {
@@ -531,16 +538,13 @@ async function planClaudeImport(root, check) {
   const agents = { limit: 50 };
   const adapter = "@AGENTS.md";
   const legacyAdapter = `${startMarker}\n${adapter}\n${endMarker}`;
-  const hasCompanion = async () => await exists(path.join(root, ".claude/CLAUDE.md")) ||
-    await exists(path.join(root, "CLAUDE.local.md"));
   const planned = [];
-  let status = "not-needed";
+  let status = "created";
   if (current) {
-    const { current: text, start, end } = await readManagedText(file);
-    const normalized = normalizeLf(text).replace(/^[ \t\n]+|[ \t\n]+$/g, "");
-    if (normalized === legacyAdapter && !(await hasCompanion())) {
-      status = "removed";
-    } else if (markdownLines(text).length === 1 && markdownLines(text)[0] === adapter) {
+    const { current: text, start, end } = parseManagedText(current.bytes, file);
+    if (normalizeLf(text).replace(/^[ \t\n]+|[ \t\n]+$/g, "") === legacyAdapter) {
+      status = "updated";
+    } else if ([adapter, adapter + "\n", adapter + "\r\n"].includes(text)) {
       status = "unchanged";
     } else {
       const legacyBlock = start === -1 ? "" : text.slice(start + startMarker.length, end).trim();
@@ -559,6 +563,10 @@ async function planClaudeImport(root, check) {
       if (legacyBlock && legacyBlock !== adapter && /^@/m.test(legacyBlock)) {
         throw new Error("CLAUDE.md contains a custom managed import; review it before retrying");
       }
+      if (parts.some((part) => part.trim()) &&
+          findGitIgnoredPaths(root, ["CLAUDE.md"], { required: true }).has("CLAUDE.md")) {
+        throw new Error("CLAUDE.md is ignored by Git and contains project instructions; migrate them manually while preserving their exclusion");
+      }
       for (const [i, part] of parts.entries()) {
         if (!part.trim()) continue;
         if (/(?:^|\s)@(?:\.{0,2}\/|~\/|[^\s]+[./])/m.test(part) || part.includes("\uFEFF")) {
@@ -566,7 +574,7 @@ async function planClaudeImport(root, check) {
         }
         const side = i === 0 ? "before" : "after";
         const relative = ".claude/aihaus-flow-legacy/" + side + ".md";
-        if (findGitIgnoredPaths(root, [relative]).has(relative)) {
+        if (findGitIgnoredPaths(root, [relative], { required: true }).has(relative)) {
           throw new Error("CLAUDE.md migration would hide the legacy rules at gitignored " + relative);
         }
         planned.push([relative, Buffer.from(part)]);
@@ -575,8 +583,6 @@ async function planClaudeImport(root, check) {
       planned.push([".aihaus/backups/icm/CLAUDE.md", current.bytes]);
       status = "updated";
     }
-  } else if (await hasCompanion()) {
-    status = "created";
   }
   const missing = [];
   for (const [relative, bytes] of planned) {
@@ -595,17 +601,12 @@ async function planClaudeImport(root, check) {
       }
     },
     async apply() {
-      if (status === "removed") {
-        if (check) return "would-remove";
-        const latest = await readSafeFile(root, file, { maxBytes: 128 * 1024 });
-        if (!latest || !sameFile(current.info, latest.info) || !current.bytes.equals(latest.bytes) || await hasCompanion()) {
-          throw new Error("Claude instructions changed before removing the legacy adapter; retry setup");
-        }
-        await rm(file);
-        return status;
-      }
-      if (!["created", "updated"].includes(status)) return status;
+      if (status === "unchanged") return status;
       if (check) return status === "created" ? "would-create" : "would-update";
+      const latest = await readSafeFile(root, file, { maxBytes: 128 * 1024 });
+      if (!sameFile(current?.info, latest?.info) || (current && !current.bytes.equals(latest.bytes))) {
+        throw new Error("CLAUDE.md changed before replacement; retry setup");
+      }
       await replaceSafeFile(root, file, adapter + "\n");
       return status;
     },
@@ -678,12 +679,20 @@ async function install(target, { check = false, force = false, cachedPreflight =
   const previousVersion = await readInstalledVersion(repositoryRoot);
   const upgrading = previousVersion !== source.version;
   const currentManifest = await readInstallationManifest(repositoryRoot);
-  if (currentManifest.status === "invalid") {
-    throw new Error(`upgrade collision at ${manifestPath}; preserve the existing file elsewhere before retrying`);
-  }
-  const expectedManifest = Buffer.from(JSON.stringify(installationManifest(source.version, taskTracker.mode), null, 2) + "\n");
-  const manifestStatus = currentManifest.status === "missing" ? "created"
-    : !force && canonicalBytes(expectedManifest).equals(canonicalBytes(currentManifest.bytes)) ? "unchanged" : "refreshed";
+  const currentIcmManifest = await readIcmManifest(repositoryRoot);
+  const manifestPlans = [
+    [manifestPath, currentManifest, installationManifest(source.version, taskTracker.mode)],
+    [icmManifestPath, currentIcmManifest, icmManifest(source.version)],
+  ].map(([relative, current, data]) => {
+    if (current.status === "invalid") {
+      throw new Error("upgrade collision at " + relative + "; preserve the existing file elsewhere before retrying");
+    }
+    const bytes = Buffer.from(JSON.stringify(data, null, 2) + "\n");
+    const status = current.status === "missing" ? "created"
+      : !force && canonicalBytes(bytes).equals(canonicalBytes(current.bytes)) ? "unchanged" : "refreshed";
+    return { relative, status, bytes };
+  });
+  const claude = await planClaudeImport(repositoryRoot, check);
   const destinationRoot = path.join(repositoryRoot, ".aihaus");
   await assertPathWithin({ root: repositoryRoot, candidate: destinationRoot });
   const destinationExists = await assertDirectoryWithin({ root: repositoryRoot, candidate: destinationRoot });
@@ -692,7 +701,7 @@ async function install(target, { check = false, force = false, cachedPreflight =
   const installed = [
     ...managedFiles.map((file) => `.aihaus/${file}`),
     versionPath,
-    manifestPath,
+    ...manifestPlans.map(({ relative }) => relative),
     ...managedDirectories.map((directory) => `.aihaus/${directory}/`),
   ];
   const managedStatus = new Map();
@@ -762,7 +771,6 @@ async function install(target, { check = false, force = false, cachedPreflight =
   const adapters = {};
   const agentsFile = path.join(repositoryRoot, "AGENTS.md");
   await assertPathWithin({ root: repositoryRoot, candidate: agentsFile });
-  const claude = await planClaudeImport(repositoryRoot, check);
   await claude.prepare();
   adapters["AGENTS.md"] = await upsertManagedBlock(agentsFile, router, { check, ...claude.agents });
   adapters["CLAUDE.md"] = await claude.apply();
@@ -790,7 +798,7 @@ async function install(target, { check = false, force = false, cachedPreflight =
       ...specification.capability,
     };
   }
-  managedStatus.set(manifestPath, manifestStatus);
+  for (const { relative, status } of manifestPlans) managedStatus.set(relative, status);
   const versionStatus = previousVersion === null ? "created"
     : !force && await filesEqual(sourceVersionPath, path.join(repositoryRoot, versionPath)) ? "unchanged" : "refreshed";
   managedStatus.set(versionPath, versionStatus);
@@ -861,8 +869,8 @@ async function install(target, { check = false, force = false, cachedPreflight =
     retiredCleanup.length > 0 ||
     adapterChanges ||
     hostChanges;
-  if (!check && manifestStatus !== "unchanged") {
-    await replaceSafeFile(repositoryRoot, path.join(repositoryRoot, manifestPath), expectedManifest);
+  for (const { relative, status, bytes } of manifestPlans) {
+    if (!check && status !== "unchanged") await replaceSafeFile(repositoryRoot, path.join(repositoryRoot, relative), bytes);
   }
   const verification = await verifyInstalledSurface(repositoryRoot, expectedDirectories, expectedMemory);
   if (!check && !verification.ok) {

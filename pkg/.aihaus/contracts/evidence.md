@@ -90,7 +90,7 @@ runs the full contract regression at release.
 ## Technical delivery history
 
 Every completed delivery requires one receipt in the project-owned, versionable
-`.aihaus/history/deliveries.jsonl` in either tracker mode. The designated writer
+.aihaus/history/deliveries.jsonl in either tracker mode. The designated writer
 appends the receipt before closing the delivery. Setup preserves this file and
 leaves it absent until the first append. Each
 append-only line uses `aihaus.delivery-history.v1` and includes `recorded_at`

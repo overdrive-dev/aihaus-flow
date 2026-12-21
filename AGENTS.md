@@ -7,7 +7,7 @@ tests, lab tooling, and docs live outside it.
 Before changing the package:
 
 1. Start at [`pkg/.aihaus/MAP.md`](pkg/.aihaus/MAP.md) for the matching room, role and ICM guides.
-2. Read the operating contract `pkg/.aihaus/contracts/harness.md` through the selected role's Inputs.
+2. Follow the selected role's Inputs to the operating contract.
 3. Treat Markdown project memory and file kanban as truth.
 4. Keep user content and global instruction files untouched.
 

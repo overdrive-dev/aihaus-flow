@@ -4,13 +4,14 @@ import { link, mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from "
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { fileURLToPath } from "node:url";
-import { readInstallationManifest } from "../../pkg/.aihaus/tools/install-manifest.mjs";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { readIcmManifest, readInstallationManifest } from "../../pkg/.aihaus/tools/install-manifest.mjs";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
 const base = "d9efdb1eea1f577d6c7530dae925060c6ced9fa0";
 const current = path.join(root, "pkg/setup.mjs");
 const manifest = ".aihaus/manifest.json";
+const icmManifest = ".aihaus/icm-manifest.json";
 const version = ".aihaus/VERSION";
 
 async function put(repo, file, bytes) {
@@ -52,6 +53,8 @@ for (const mode of ["native", "external"]) {
     run("git", ["archive", "--format=tar", "--output", archive, base, "pkg"], root);
     run("tar", ["-xf", archive, "-C", lab]);
     const old = path.join(lab, "pkg/setup.mjs");
+    const { readInstallationManifest: readV120Manifest } = await import(pathToFileURL(
+      path.join(lab, "pkg/.aihaus/tools/install-manifest.mjs")).href);
     const before = "# Claude first\r\n\r\n";
     const after = "\r\n\r\n# Claude last\r\n";
     const claude = before + "<!-- AIHAUS:START -->\r\n@AGENTS.md\r\n<!-- AIHAUS:END -->" + after;
@@ -72,6 +75,8 @@ for (const mode of ["native", "external"]) {
     const legacyManifest = await readInstallationManifest(repo);
     assert.equal(legacyManifest.status, "valid");
     assert.equal(legacyManifest.data.icm, undefined);
+    assert.deepEqual(await readV120Manifest(repo), legacyManifest);
+    assert.deepEqual(await readIcmManifest(repo), { status: "missing" });
 
     const map = await readFile(path.join(repo, ".aihaus/MAP.md"));
     const collision = await put(repo, ".aihaus/tools/icm-verify.mjs", "Local tool.\n");
@@ -87,8 +92,17 @@ for (const mode of ["native", "external"]) {
     const retired = ".aihaus/tools/init.mjs";
     await put(repo, retired, run("git", ["show", "v1.3.0:pkg/" + retired], root));
     assert.ok(setup(current).removed.includes(retired));
-    assert.deepEqual((await readInstallationManifest(repo)).data.icm.project_owned,
-      [".aihaus/extensions", ".aihaus/memory/project"]);
+    const activeV121 = await readV120Manifest(repo);
+    assert.equal(activeV121.status, "valid");
+    assert.deepEqual(activeV121.data, { ...legacyManifest.data, flow_version: "1.21.0" });
+    assert.deepEqual(await readInstallationManifest(repo), activeV121);
+    const activeIcm = await readIcmManifest(repo);
+    assert.equal(activeIcm.status, "valid");
+    assert.deepEqual(activeIcm.data, {
+      schema: "aihaus.icm.v1", flow_version: "1.21.0", version: 1,
+      guides: ["icm", "greenfield", "brownfield", "integrity"].map((name) => ".aihaus/guides/" + name + ".md"),
+      project_owned: [".aihaus/extensions", ".aihaus/memory/project"],
+    });
     assert.equal(await readFile(path.join(repo, "CLAUDE.md"), "utf8"), "@AGENTS.md\n");
     assert.equal(await readFile(path.join(repo, ".claude/aihaus-flow-legacy/before.md"), "utf8"), before);
     assert.equal(await readFile(path.join(repo, ".claude/aihaus-flow-legacy/after.md"), "utf8"), after);
@@ -98,8 +112,8 @@ for (const mode of ["native", "external"]) {
     assert.equal(setup(current, "--check").changesRequired, false);
     assert.equal(JSON.parse(run(process.execPath, [path.join(repo, ".aihaus/tools/icm-verify.mjs"), "--repo", repo])).ok, true);
 
-    assert.match(run(process.execPath, [old, "--target", repo, "--check"], repo, 2), /manifest\.json/);
-    for (const relative of [manifest, ".aihaus/tools/install-manifest.mjs", ".aihaus/tools/icm-verify.mjs", ".aihaus/tools/evidence-reuse.mjs"]) {
+    assert.match(run(process.execPath, [old, "--target", repo, "--check"], repo, 2), /\.aihaus[\\/]tools/);
+    for (const relative of [icmManifest, ".aihaus/tools/install-manifest.mjs", ".aihaus/tools/icm-verify.mjs", ".aihaus/tools/evidence-reuse.mjs"]) {
       await rename(path.join(repo, relative), path.join(lab, path.basename(relative)));
     }
     await put(repo, "AGENTS.md", savedAgents);
@@ -108,6 +122,7 @@ for (const mode of ["native", "external"]) {
     assert.equal(setup(old).taskTracker.mode, mode);
     assert.equal((await readFile(path.join(repo, version), "utf8")).trim(), "1.20.0");
     assert.deepEqual(await readFile(path.join(repo, manifest)), legacyManifest.bytes);
+    assert.deepEqual(await readIcmManifest(repo), { status: "missing" });
     assert.equal(setup(current).taskTracker.mode, mode);
     const cards = JSON.parse(run(process.execPath, [path.join(repo, ".aihaus/tools/task.mjs"), "list", "--json"]));
     assert.ok(cards.tasks.some(({ id }) => id === "T-old"));
@@ -132,8 +147,40 @@ test("greenfield rejects linked root adapters before writes", () => fixture(asyn
     await rm(adapter);
   }
   assert.equal(await readFile(outside, "utf8"), "# Outside\n");
-  assert.equal(setup(current).adapters["CLAUDE.md"], "not-needed");
-  await put(repo, "CLAUDE.local.md", "# Host-local instructions\n");
+  assert.equal(setup(current, "--check").adapters["CLAUDE.md"], "would-create");
+  await assert.rejects(readFile(adapter), { code: "ENOENT" });
   assert.equal(setup(current).adapters["CLAUDE.md"], "created");
+  await put(repo, "CLAUDE.local.md", "# Host-local instructions\n");
+  assert.equal(setup(current).adapters["CLAUDE.md"], "unchanged");
   assert.equal(await readFile(adapter, "utf8"), "@AGENTS.md\n");
 }));
+
+for (const exclusion of [".gitignore", ".git/info/exclude"]) {
+  test("Claude migration refuses local rules excluded by " + exclusion, () => fixture(async ({ repo, run, setup }) => {
+    setup(current);
+    const claude = Buffer.from("# Local Claude rules\r\nKeep these private.\r\n");
+    const adapter = await put(repo, "CLAUDE.md", claude);
+    const ignore = await put(repo, exclusion, "/CLAUDE.md\n");
+    const unchanged = ["AGENTS.md", ".aihaus/MAP.md", manifest, icmManifest, version];
+    const before = await Promise.all(unchanged.map((file) => readFile(path.join(repo, file))));
+    for (const args of [[], ["--check"], ["--force"]]) {
+      const status = run("git", ["status", "--porcelain", "--untracked-files=all"]);
+      const error = run(process.execPath, [current, "--target", repo, "--json", ...args], repo, 2);
+      assert.match(error, /CLAUDE\.md is ignored by Git and contains project instructions/);
+      assert.deepEqual(await readFile(adapter), claude);
+      assert.equal(await readFile(ignore, "utf8"), "/CLAUDE.md\n");
+      assert.deepEqual(await Promise.all(unchanged.map((file) => readFile(path.join(repo, file)))), before);
+      assert.equal(run("git", ["status", "--porcelain", "--untracked-files=all"]), status);
+      for (const file of [".claude/aihaus-flow-legacy/before.md", ".claude/aihaus-flow-legacy/after.md",
+        ".aihaus/backups/icm/CLAUDE.md"]) {
+        await assert.rejects(readFile(path.join(repo, file)), { code: "ENOENT" });
+      }
+    }
+
+    // A tracked adapter remains visible even if its name matches an ignore rule.
+    run("git", ["add", "-f", "--", "CLAUDE.md"]);
+    assert.equal(setup(current).adapters["CLAUDE.md"], "updated");
+    assert.equal(await readFile(adapter, "utf8"), "@AGENTS.md\n");
+    assert.deepEqual(await readFile(path.join(repo, ".aihaus/backups/icm/CLAUDE.md")), claude);
+  }));
+}

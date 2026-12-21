@@ -3,6 +3,8 @@
 Use the Two Reads Rule: read this room, then the selected role. Follow only
 the applicable Inputs to contract sections and open named task sources as needed.
 
+Use the [implementer](../../roles/implementer.md) for the fix and the [verifier](../../roles/verifier.md) for the evidence.
+
 Use when observed behavior contradicts the intended contract.
 
 ## Load

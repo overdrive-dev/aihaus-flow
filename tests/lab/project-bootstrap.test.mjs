@@ -417,6 +417,9 @@ test("bootstrap dry-run and status do not write and support Claude-only or no ad
     await writeFile(path.join(repository, "README.md"), "# Dry run fixture\n", "utf8");
     commitAll(repository, "seed dry-run fixture");
     const init = install(repository);
+    // Restore a Claude-only input to test discovery independently of setup's migration.
+    const oldClaude = await readFile(path.join(repository, ".aihaus/backups/icm/CLAUDE.md"));
+    await writeFile(path.join(repository, "CLAUDE.md"), oldClaude);
     await rm(path.join(repository, "AGENTS.md"));
 
     const packetPath = path.join(repository, ".aihaus", "state", "bootstrap", "discovery.json");

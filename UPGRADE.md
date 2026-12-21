@@ -11,16 +11,19 @@ package. Node.js 22+ and Git are required.
 2. From the consumer Git root, run
    `node <pinned-1.21.0-source>/pkg/setup.mjs --target . --check --json`.
    A release package provides the equivalent `aihaus init --target . --check --json`.
-   Compare local files against both pinned versions before flow-sync or manual apply.
+   Compare local files against both pinned versions before applying the upgrade.
 3. Review preserved local content and resolve any collision before writing.
    Move conflicting content to a project-owned location and verify its bytes.
    Apply by repeating the preview without `--check`. Setup writes the generated
-   manifest and then `.aihaus/VERSION` at completion.
-4. Review AGENTS.md and the one-line CLAUDE.md adapter if present. Migrated
-   Claude fragments live in `.claude/aihaus-flow-legacy/`; track and review them
-   together with AGENTS.md. The exact old root file is held in
-   `.aihaus/backups/icm/CLAUDE.md`. Save that backup with the upgrade snapshot.
-   Stop for manual migration when imports have ambiguous precedence.
+   manifests atomically before `.aihaus/VERSION` at completion.
+4. Review AGENTS.md and the required root CLAUDE.md, which contains only
+   `@AGENTS.md`. Setup converts the old import-only marked adapter to this line.
+   For a root file with project rules, review the migrated fragments under
+   `.claude/aihaus-flow-legacy/` together with AGENTS.md and save
+   `.aihaus/backups/icm/CLAUDE.md` with the upgrade snapshot.
+   Setup refuses ambiguous imports and untracked Claude rules excluded by Git.
+   Migrate those rules manually while preserving their visibility, including
+   the exclusions from .gitignore and .git/info/exclude.
 5. Rerun the preview and require `changesRequired: false`. Run
    `node .aihaus/tools/icm-verify.mjs --repo . --json` and
    `node .aihaus/tools/refresh.mjs --repo . --status --json`. Verify tracker,
@@ -30,7 +33,22 @@ With native authority, confirm the five kanban directories and markers.
 With external authority, preserve the exact configuration or accepted legacy
 marker. Existing native cards stay available for read-only lookup and external
 task state stays in its tracker. The installation manifest describes these
-surfaces and can be read with or without ICM metadata in 1.21.0.
+surfaces and retains the exact aihaus.installation.v1 schema accepted by the
+1.20.0 reader. The optional sibling .aihaus/icm-manifest.json records the ICM
+guides and the two project-owned areas. New setup accepts installations whose
+older version has no sibling manifest.
+
+## Factory v0.2 compatibility
+
+In Factory v0.2 (`1a4147ad`), `inspectFlow` can inspect its known paths with
+the sibling `.aihaus/icm-manifest.json` present. Flow keeps the existing paths
+for the map, refresh, feature room, roles, contracts, and tools.
+
+Factory v0.2 `flow-sync` accepts the `1.19.0` and `1.20.0` markers. In an
+installation marked `1.20.0`, it refuses before writing if the sibling ICM
+manifest is present outside its inventory. Use the pinned setup procedure
+above for 1.21.0. Automated adoption of 1.21.0 through `flow-sync` requires
+a future Factory change.
 
 ## Roll back to 1.20.0
 
@@ -38,16 +56,15 @@ surfaces and can be read with or without ICM metadata in 1.21.0.
    installed package-owned paths to both pinned distributions. Verify that
    local files inside managed directories have a recoverable copy. The old
    installer may refuse an unexpected path or replace a whole managed directory.
-2. Compare the active 1.21.0 manifest and both changed/new tools against their
-   exact expected bytes from the reviewed installation and affected package.
-   Move `.aihaus/manifest.json`, `.aihaus/tools/install-manifest.mjs`, and
-   `.aihaus/tools/icm-verify.mjs` outside the active paths, keeping the originals
-   in the snapshot. If present, also move the 1.21.0 reuse tool
-   `.aihaus/tools/evidence-reuse.mjs`. The 1.20.0 reader requires the older
-   manifest shape and setup refuses new or incompatible tool entries.
+2. Keep the compatible .aihaus/manifest.json in place. Compare the ICM
+   manifest and changed or new tools to the reviewed 1.21.0 bytes. Save
+   .aihaus/icm-manifest.json, .aihaus/tools/install-manifest.mjs,
+   .aihaus/tools/icm-verify.mjs, and .aihaus/tools/evidence-reuse.mjs, if present,
+   outside their active paths. The older setup refuses incompatible tool entries.
 3. If CLAUDE.md was migrated, restore the exact old CLAUDE.md and its matching
    AGENTS.md from the snapshot after comparing any newer project edits. Archive
    the migration fragments only after preserving any project edits in them.
+   If 1.21.0 created the adapter, restore its previous absence from the snapshot.
    Keep project extension and memory paths intact.
 4. Preview and apply the pinned 1.20.0 installer. It recreates the 1.20.0
    manifest and leaves the guides outside its managed directories. Verify

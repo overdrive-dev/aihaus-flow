@@ -146,7 +146,7 @@ existing Markdown tasks as read-only history in external mode. Record the author
 business-rule questions and evidence in an accepted project decision. The generated `.aihaus/manifest.json` describes the installation. Tracker
 configuration and accepted legacy decisions retain their existing precedence.
 
-Completion requires one append-only receipt per delivery in `.aihaus/history/deliveries.jsonl`, in either tracker mode. The designated writer runs `node
+Completion requires one append-only receipt per delivery in .aihaus/history/deliveries.jsonl, in either tracker mode. The designated writer runs `node
 .aihaus/tools/history.mjs append` with the task ID, summary, SHA, evidence summary and rollback. Setup leaves the file absent until the first append. See
 `evidence.md` for fields and verification.
 
