@@ -999,10 +999,12 @@ test("setup writes CLAUDE.md only when another Claude file would hide AGENTS.md"
       await mkdir(path.dirname(path.join(temp, other)), { recursive: true });
       await writeFile(path.join(temp, other), "# Personal Claude rules\n");
       assert.equal(apply().adapters["CLAUDE.md"], "created");
-      assert.equal(await readFile(claude, "utf8"), importOnly);
+      assert.equal(await readFile(claude, "utf8"), "@AGENTS.md\n");
       assert.equal(apply().adapters["CLAUDE.md"], "unchanged");
       await rm(path.join(temp, other));
-      assert.equal(apply().adapters["CLAUDE.md"], "removed");
+      assert.equal(apply().adapters["CLAUDE.md"], "unchanged");
+      assert.equal(await readFile(claude, "utf8"), "@AGENTS.md\n");
+      await rm(claude);
     }
   } finally {
     assert.equal(path.dirname(temp), os.tmpdir());
