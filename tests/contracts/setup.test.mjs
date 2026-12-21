@@ -57,6 +57,7 @@ test("manifest bytes, queue markers and a second install are deterministic in na
       final_receipt: ".aihaus/artifacts/RECIBO-FINAL.md",
     },
     queue: { root: kanbanRoot, directories: statuses },
+    icm: { version: 1, project_owned: [".aihaus/extensions", ".aihaus/memory/project"] },
   };
   const nativeBytes = JSON.stringify(common, null, 2) + "\n";
   assert.equal(await readFile(installed, "utf8"), nativeBytes);
@@ -939,20 +940,25 @@ test("setup imports project instructions for Claude and reports Codex router sha
     run("git", ["init", "-b", "main"], temp);
     const prefix = "# Project-owned instructions\n";
     const suffix = "\n# Preserve this rule\n";
-    for (const file of ["AGENTS.md", "CLAUDE.md"]) {
-      await writeFile(path.join(temp, file), `${prefix}<!-- AIHAUS:START -->\nOld router\n<!-- AIHAUS:END -->${suffix}`);
-    }
+    const originalAgents = `${prefix}<!-- AIHAUS:START -->\nOld router\n<!-- AIHAUS:END -->${suffix}`;
+    const originalClaude = `${prefix}<!-- AIHAUS:START -->\n@AGENTS.md\n<!-- AIHAUS:END -->${suffix}`;
+    await writeFile(path.join(temp, "AGENTS.md"), originalAgents);
+    await writeFile(path.join(temp, "CLAUDE.md"), originalClaude);
     const override = "# Private project override\nDo not expose this rule in installer output.\n";
     await writeFile(path.join(temp, "AGENTS.override.md"), override);
     const result = run(process.execPath, [setup, "--target", temp], temp);
     const report = JSON.parse(result.stdout);
-    for (const file of ["AGENTS.md", "CLAUDE.md"]) {
-      const body = await readFile(path.join(temp, file), "utf8");
-      assert.ok(body.startsWith(prefix));
-      assert.ok(body.endsWith(suffix));
-    }
-    assert.match(await readFile(path.join(temp, "CLAUDE.md"), "utf8"), /<!-- AIHAUS:START -->\n@AGENTS\.md\n<!-- AIHAUS:END -->/);
-    assert.match(await readFile(path.join(temp, "AGENTS.md"), "utf8"), /\.aihaus\/MAP\.md/);
+    const before = ".claude/aihaus-flow-legacy/before.md";
+    const after = ".claude/aihaus-flow-legacy/after.md";
+    assert.equal(report.adapters["CLAUDE.md"], "updated");
+    assert.equal(await readFile(path.join(temp, "CLAUDE.md"), "utf8"), "@AGENTS.md\n");
+    assert.deepEqual(await readFile(path.join(temp, ".aihaus/backups/icm/CLAUDE.md")), Buffer.from(originalClaude));
+    assert.equal(await readFile(path.join(temp, before), "utf8"), prefix);
+    assert.equal(await readFile(path.join(temp, after), "utf8"), suffix);
+    const agents = await readFile(path.join(temp, "AGENTS.md"), "utf8");
+    assert.ok(agents.startsWith(`@${before}\n${prefix}<!-- AIHAUS:START -->`));
+    assert.ok(agents.endsWith(`<!-- AIHAUS:END -->${suffix}\n@${after}\n`));
+    assert.match(agents, /\.aihaus\/MAP\.md/);
     assert.equal(await readFile(path.join(temp, "AGENTS.override.md"), "utf8"), override);
     assert.deepEqual(report.instructionWarnings.map((warning) => warning.path), ["AGENTS.override.md"]);
     assert.ok(report.instructionWarnings[0].reason);

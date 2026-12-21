@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { manifestPath, versionPath, queueDirectories, queueRoot, templates, projectOwned,
   installationManifest, readInstallationManifest, readInstalledVersion } from "./.aihaus/tools/install-manifest.mjs";
 import { assertDirectoryWithin, assertPathWithin, assertRegularFileWithin,
-  readSafeFile, replaceSafeFile } from "./.aihaus/tools/path-safety.mjs";
+  readSafeFile, replaceSafeFile, sameFile } from "./.aihaus/tools/path-safety.mjs";
 import { markdownLines } from "./.aihaus/tools/icm-verify.mjs";
 import { resolveTaskTracker } from "./.aihaus/tools/tracker-config.mjs";
 
@@ -530,11 +530,17 @@ async function planClaudeImport(root, check) {
   const current = await readSafeFile(root, file, { maxBytes: 128 * 1024 });
   const agents = { limit: 50 };
   const adapter = "@AGENTS.md";
+  const legacyAdapter = `${startMarker}\n${adapter}\n${endMarker}`;
+  const hasCompanion = async () => await exists(path.join(root, ".claude/CLAUDE.md")) ||
+    await exists(path.join(root, "CLAUDE.local.md"));
   const planned = [];
   let status = "not-needed";
   if (current) {
     const { current: text, start, end } = await readManagedText(file);
-    if (markdownLines(text).length === 1 && markdownLines(text)[0] === adapter) {
+    const normalized = normalizeLf(text).replace(/^[ \t\n]+|[ \t\n]+$/g, "");
+    if (normalized === legacyAdapter && !(await hasCompanion())) {
+      status = "removed";
+    } else if (markdownLines(text).length === 1 && markdownLines(text)[0] === adapter) {
       status = "unchanged";
     } else {
       const legacyBlock = start === -1 ? "" : text.slice(start + startMarker.length, end).trim();
@@ -569,7 +575,7 @@ async function planClaudeImport(root, check) {
       planned.push([".aihaus/backups/icm/CLAUDE.md", current.bytes]);
       status = "updated";
     }
-  } else if (await exists(path.join(root, ".claude/CLAUDE.md")) || await exists(path.join(root, "CLAUDE.local.md"))) {
+  } else if (await hasCompanion()) {
     status = "created";
   }
   const missing = [];
@@ -589,6 +595,15 @@ async function planClaudeImport(root, check) {
       }
     },
     async apply() {
+      if (status === "removed") {
+        if (check) return "would-remove";
+        const latest = await readSafeFile(root, file, { maxBytes: 128 * 1024 });
+        if (!latest || !sameFile(current.info, latest.info) || !current.bytes.equals(latest.bytes) || await hasCompanion()) {
+          throw new Error("Claude instructions changed before removing the legacy adapter; retry setup");
+        }
+        await rm(file);
+        return status;
+      }
       if (!["created", "updated"].includes(status)) return status;
       if (check) return status === "created" ? "would-create" : "would-update";
       await replaceSafeFile(root, file, adapter + "\n");

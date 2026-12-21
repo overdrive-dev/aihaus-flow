@@ -34,8 +34,10 @@ test("agent install stays local and reports provenance, preservation, and cleanu
   try {
     await mkdir(consumer);
     initializeGit(consumer);
-    await writeFile(path.join(consumer, "AGENTS.md"), "# Consumer agents\n", "utf8");
-    await writeFile(path.join(consumer, "CLAUDE.md"), "# Consumer Claude instructions\n", "utf8");
+    const originalAgents = "# Consumer agents\n";
+    const originalClaude = "# Consumer Claude instructions\n";
+    await writeFile(path.join(consumer, "AGENTS.md"), originalAgents, "utf8");
+    await writeFile(path.join(consumer, "CLAUDE.md"), originalClaude, "utf8");
     await writeFile(path.join(consumer, ".gitignore"), "*.log\n", "utf8");
     await writeFile(path.join(consumer, "README.md"), "# Consumer\n", "utf8");
     run("git", ["add", "."], consumer);
@@ -64,7 +66,7 @@ test("agent install stays local and reports provenance, preservation, and cleanu
     assert.ok(report.warnings.some((warning) => /not pinned to a release tag/.test(warning)));
     assert.deepEqual(report.cleanup, { path: ".aihaus-download", pending: true });
     assert.equal(report.adapters["AGENTS.md"], "appended");
-    assert.equal(report.adapters["CLAUDE.md"], "appended");
+    assert.equal(report.adapters["CLAUDE.md"], "updated");
     assert.equal(report.hostCapabilities.claudeCode.status, "created");
     assert.equal(report.hostCapabilities.claudeCode.available, true);
     assert.equal(report.hostCapabilities.claudeCode.invoke, "/aih-refresh");
@@ -76,11 +78,13 @@ test("agent install stays local and reports provenance, preservation, and cleanu
     assert.equal(report.bootstrap.command, "node .aihaus/tools/refresh.mjs --repo . --json");
 
     assert.match(await readFile(path.join(consumer, "README.md"), "utf8"), /User work in progress/);
-    assert.match(await readFile(path.join(consumer, "AGENTS.md"), "utf8"), /# Consumer agents/);
-    assert.match(
-      await readFile(path.join(consumer, "CLAUDE.md"), "utf8"),
-      /# Consumer Claude instructions/,
-    );
+    const before = ".claude/aihaus-flow-legacy/before.md";
+    const agents = await readFile(path.join(consumer, "AGENTS.md"), "utf8");
+    assert.ok(agents.startsWith(`@${before}\n${originalAgents}\n<!-- AIHAUS:START -->`));
+    assert.equal(await readFile(path.join(consumer, "CLAUDE.md"), "utf8"), "@AGENTS.md\n");
+    assert.deepEqual(await readFile(path.join(consumer, ".aihaus/backups/icm/CLAUDE.md")), Buffer.from(originalClaude));
+    assert.equal(await readFile(path.join(consumer, before), "utf8"), originalClaude);
+    assert.doesNotMatch(agents, /@\.claude\/aihaus-flow-legacy\/after\.md/);
     assert.match(await readFile(path.join(consumer, ".gitignore"), "utf8"), /^\*\.log$/m);
     assert.equal(
       await readFile(path.join(consumer, ".aihaus", "VERSION"), "utf8"),
