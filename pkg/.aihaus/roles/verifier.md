@@ -5,6 +5,7 @@
 | Source | File | Section | Why |
 |---|---|---|---|
 | Contract | `.aihaus/contracts/evidence.md` | Completing a file task | Acceptance and evidence |
+| Contract | `.aihaus/contracts/parallelism.md` | Parallel sessions and closure | Isolated session closure |
 
 ## Process
 

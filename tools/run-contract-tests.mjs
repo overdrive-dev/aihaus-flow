@@ -11,6 +11,7 @@ const tests = [
   "tests/contracts/setup.test.mjs",
   "tests/contracts/icm.test.mjs",
   "tests/contracts/autonomy.test.mjs",
+  "tests/contracts/parallelism.test.mjs",
   "tests/contracts/evidence-reuse.test.mjs",
   "tests/contracts/scope-check.test.mjs",
   "tests/contracts/task-tool.test.mjs",

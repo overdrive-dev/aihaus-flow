@@ -168,6 +168,16 @@ loads it through its Inputs, rooms reach it only through that role, and
 `ops-safety.md` keeps explicit human approval and external containment for
 production, destructive, and secret-touching work.
 
+`.aihaus/contracts/parallelism.md` keeps throughput high without lowering any
+gate: a zero-token watcher replenishes fronts toward a configurable floor that
+is never a cap; each card, front, and release environment runs in its own
+isolated session, closed in the same turn as its outcome with its history kept;
+the active operational state stays compact while delivery history and receipts
+stay append-only; and an execution may retry once automatically only for a
+transient `Test` or `Build` failure in `dev` or `staging`. All its defaults
+live in one table. Harness and `ops-safety.md` point to it, and the
+orchestrator, implementer, reviewer, and verifier load it through their Inputs.
+
 The agent chooses how to carry out each request: alone, with a planner and
 executors, in parallel, or through a host workflow engine. Package rules fix
 only what that choice must not lose. A behavior change gets a judgment pass in

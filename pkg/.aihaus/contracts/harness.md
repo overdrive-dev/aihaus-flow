@@ -195,3 +195,4 @@ Instructions, hooks, and local gates are advisory controls, not a privilege or s
 Close isolated judgment sessions after preflight or `pass` / `pass_with_notes`; preserve history and reopen on demand. Keep them open only on `fail` for
 Delta-Only correction. Author and orchestrator close their sessions at integration, publication, P0.2, pause, replacement, or cancellation and confirm
 closure at P0.2. Use environment hygiene to notify orphaned session owners and escalate recurrence to technical leadership and the PO.
+Slot replenishment, parallel sessions, compact operational state, and transient failure retries follow `parallelism.md`.
