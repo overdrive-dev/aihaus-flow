@@ -29,7 +29,8 @@ One active implementation task maps to one worktree, branch, and reviewable
 change. Keep product layers together when they deliver the same outcome. Give
 unrelated outcomes and independently deliverable epic children separate tasks
 and worktrees. A coordination-only parent may track dependencies, but it does
-not own product files.
+not own product files. Each card branch starts from the origin that
+`contracts/branches.md` sets, and the task records that origin ref and base SHA.
 
 The board in a worktree is the snapshot carried by that branch, not a globally
 synchronized queue. A designated orchestrator or intake worktree owns task
@@ -47,7 +48,8 @@ task state.
 3. Fill acceptance criteria and owned files, then commit the task before
    creating its implementation worktree.
 4. Move it to `doing` through the designated writer when execution starts.
-   Record the branch/worktree in `Context` or `Log`.
+   Record the branch/worktree, its origin ref, and its base SHA in `Context`
+   or `Log`, following `contracts/branches.md`.
 5. Reconcile implementation evidence and integration before moving the task
    through `review` and `done`. Promote durable memory separately.
 

@@ -178,6 +178,15 @@ transient `Test` or `Build` failure in `dev` or `staging`. All its defaults
 live in one table. Harness and `ops-safety.md` point to it, and the
 orchestrator, implementer, reviewer, and verifier load it through their Inputs.
 
+`.aihaus/contracts/branches.md` keeps unapproved work out of releases: card
+branches start from `origin/main` with their origin ref and base SHA recorded;
+`dev` stays a preview that never flows into a card branch, `staging`, or
+`main`; staging and production batches admit only the cards in their manifest,
+under a local gate that also catches cherry-picked and squashed work; and `dev`
+is resynchronized only by a normal merge of `main`. A project with only `main`
+keeps branching from `origin/main`. The harness, `ops-safety.md`, and the
+orchestrator, implementer, reviewer, and verifier Inputs point to it.
+
 The agent chooses how to carry out each request: alone, with a planner and
 executors, in parallel, or through a host workflow engine. Package rules fix
 only what that choice must not lose. A behavior change gets a judgment pass in

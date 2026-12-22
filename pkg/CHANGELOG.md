@@ -1,5 +1,41 @@
 # Changelog
 
+## 1.23.0 - Branch flow
+
+- Add `.aihaus/contracts/branches.md` with eleven rules for the branch flow:
+  every card branch starts from `origin/main`, with two declared exceptions (a
+  dependent card starts from the branch of the card it depends on, and a fix to
+  a staging batch starts from `origin/staging`) and never from `origin/dev`;
+  `dev` stays a preview that never enters a card branch, `staging`, or `main`
+  by merge, rebase, or "Update branch"; conflicts with `dev` are resolved on a
+  temporary integration branch; staging and production batches admit only the
+  cards in their manifest; a local batch gate fails on commits or content
+  outside the manifest, including cherry-picked and squashed work, and never
+  runs as remote CI; migration numbers are reserved and chained against
+  `main`, `staging`, and `dev`, and a card with a migration runs in `dev`
+  first; `dev` runs lean checks while the full suite and the independent 3/3
+  review stay on the staging batch; `dev` is resynchronized only by a normal
+  merge of `main`, and resetting, force pushing, or recreating it needs an
+  explicit owner decision; another human contributor's work stays untouched
+  until an authorized staging batch; and work in progress is not redone.
+- The contract is normative only. The package ships no executable batch gate
+  and does not change how task worktrees are created.
+- Harness and ops-safety point to the contract, `conventions.md` and the seeded
+  kanban README record the branch origin, and the orchestrator, implementer,
+  reviewer, and verifier load it through their Inputs. Gates, approvals, and
+  containment are unchanged.
+- Remove three orphaned truncation lines from the top of
+  `.aihaus/contracts/harness.md`; the contract now starts with its title.
+- Migration: both manifest schemas are unchanged. Projects with only `main`
+  keep starting card branches from `origin/main`. Upgrades do not rewrite the
+  seeded `.aihaus/memory/kanban/README.md`; existing projects receive the rule
+  through the managed files. A local `.aihaus/contracts/branches.md` stops the
+  upgrade with a safe `upgrade collision` (exit 2, nothing written): move it
+  aside and run the upgrade again. To roll back to 1.22.0, first move the eight
+  files that 1.23.0 changes or adds; a changed file left in place makes the
+  1.22.0 installer stop with the same safe collision. See the
+  [upgrade and rollback guide](https://github.com/overdrive-dev/aihaus-flow/blob/main/UPGRADE.md).
+
 ## 1.22.0 - Autonomy and parallelism
 
 - Add `.aihaus/contracts/autonomy.md` with six permanent autonomy rules: a

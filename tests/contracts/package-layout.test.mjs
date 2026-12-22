@@ -36,6 +36,7 @@ test("portable contracts and durable project memory are present", async () => {
   assert.deepEqual(contracts, [
     "adversarial-review.md",
     "autonomy.md",
+    "branches.md",
     "evidence.md",
     "harness.md",
     "ops-safety.md",

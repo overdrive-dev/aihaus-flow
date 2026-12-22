@@ -16,6 +16,8 @@ const icmManifest = ".aihaus/icm-manifest.json";
 const version = ".aihaus/VERSION";
 const autonomy = ".aihaus/contracts/autonomy.md";
 const parallelism = ".aihaus/contracts/parallelism.md";
+const branches = ".aihaus/contracts/branches.md";
+const conventions = ".aihaus/conventions.md";
 const contracts = [".aihaus/contracts/harness.md", ".aihaus/contracts/ops-safety.md"];
 const roles = [
   ".aihaus/roles/implementer.md",
@@ -24,25 +26,26 @@ const roles = [
   ".aihaus/roles/verifier.md",
 ];
 const rooms = ["bugfix", "feature", "research"].map((room) => ".aihaus/rooms/" + room + "/CONTEXT.md");
-// Both bases report 1.21.0; 1.22.0 ships the parallelism contract. The version bump also
+// Both bases report 1.21.0; 1.22.0 shipped the parallelism contract and 1.23.0 adds the branches
+// contract and changes conventions.md. The version bump also
 // refreshes .aihaus/VERSION and both generated manifests.
 const bases = [
   {
     name: "1.21.0 release",
     sha: "06eda798c9d154d40ebd0021eb7d62ec9388cab1",
-    added: [autonomy, parallelism],
-    changed: [...contracts, ...roles, ...rooms],
+    added: [autonomy, branches, parallelism],
+    changed: [...contracts, conventions, ...roles, ...rooms],
     directories: [".aihaus/contracts/", ".aihaus/roles/", ".aihaus/rooms/"],
-    refreshed: [".aihaus/VERSION", ".aihaus/contracts/", ".aihaus/icm-manifest.json", ".aihaus/manifest.json", ".aihaus/roles/", ".aihaus/rooms/"],
+    refreshed: [".aihaus/VERSION", ".aihaus/contracts/", ".aihaus/conventions.md", ".aihaus/icm-manifest.json", ".aihaus/manifest.json", ".aihaus/roles/", ".aihaus/rooms/"],
     kept: [],
   },
   {
     name: "autonomy candidate",
     sha: "50849563129fea99de6d3ae7e358a7d5a17c69f0",
-    added: [parallelism],
-    changed: [...contracts, ...roles],
+    added: [branches, parallelism],
+    changed: [...contracts, conventions, ...roles],
     directories: [".aihaus/contracts/", ".aihaus/roles/"],
-    refreshed: [".aihaus/VERSION", ".aihaus/contracts/", ".aihaus/icm-manifest.json", ".aihaus/manifest.json", ".aihaus/roles/"],
+    refreshed: [".aihaus/VERSION", ".aihaus/contracts/", ".aihaus/conventions.md", ".aihaus/icm-manifest.json", ".aihaus/manifest.json", ".aihaus/roles/"],
     kept: [autonomy, ...rooms],
   },
 ];
@@ -164,7 +167,7 @@ for (const base of bases) {
         const noManagedBackups = async () => assert.deepEqual(await listFiles(path.join(repo, ".aihaus/backups/managed")), []);
         const noBakFiles = async () => assert.deepEqual((await listFiles(path.join(repo, ".aihaus"))).filter((file) => file.endsWith(".bak")), []);
 
-        // Upgrade to 1.22.0: managed history must recognize every base file.
+        // Upgrade to 1.23.0: managed history must recognize every base file.
         const preview = setup(current, "--check");
         assert.equal(preview.changesRequired, true);
         assert.deepEqual(preview.wouldCreate, []);
@@ -182,14 +185,14 @@ for (const base of bases) {
           assert.deepEqual(await readFile(path.join(repo, file)), await readFile(path.join(root, "pkg", file)), file);
         }
         for (const file of base.kept) assert.deepEqual(await readFile(path.join(repo, file)), released[file], file);
-        assert.equal((await readFile(path.join(repo, version), "utf8")).trim(), "1.22.0");
-        // Both manifests keep their schemas; only flow_version moves to 1.22.0.
+        assert.equal((await readFile(path.join(repo, version), "utf8")).trim(), "1.23.0");
+        // Both manifests keep their schemas; only flow_version moves to 1.23.0.
         const upgraded = await readInstallationManifest(repo);
         assert.equal(upgraded.status, "valid");
-        assert.deepEqual(upgraded.data, { ...installation.data, flow_version: "1.22.0" });
+        assert.deepEqual(upgraded.data, { ...installation.data, flow_version: "1.23.0" });
         const upgradedIcm = await readIcmManifest(repo);
         assert.equal(upgradedIcm.status, "valid");
-        assert.deepEqual(upgradedIcm.data, { ...icm.data, flow_version: "1.22.0" });
+        assert.deepEqual(upgradedIcm.data, { ...icm.data, flow_version: "1.23.0" });
         const checked = verify().checked;
         assert.ok(checked.includes(parallelism));
         assert.ok(checked.includes(autonomy));
@@ -206,22 +209,27 @@ for (const base of bases) {
         assert.deepEqual(managedWarnings(setup(current)), []);
         assert.equal(await treeDigest(path.join(repo, ".aihaus")), before);
 
-        // Rollback: move the 1.22.0 files aside, then rerun the pinned base installer.
+        // Rollback: move the 1.23.0 files aside, then rerun the pinned base installer.
         const aside = path.join(lab, "parallelism-rollback");
         for (const file of [...base.added, ...base.changed]) {
           await mkdir(path.dirname(path.join(aside, file)), { recursive: true });
           await rename(path.join(repo, file), path.join(aside, file));
         }
+        // The moved conventions.md is recreated; everything else in the set is refreshed.
+        const rollbackRefreshed = base.refreshed.filter((file) => file !== conventions);
         const rollbackPreview = setup(old, "--check");
-        assert.deepEqual(sorted(rollbackPreview.wouldRefresh), base.refreshed);
+        assert.deepEqual(rollbackPreview.wouldCreate, [conventions]);
+        assert.deepEqual(sorted(rollbackPreview.wouldRefresh), rollbackRefreshed);
         assert.deepEqual(managedWarnings(rollbackPreview), []);
         const rollback = setup(old);
         assert.equal(rollback.taskTracker.mode, mode);
-        assert.deepEqual(sorted(rollback.refreshed), base.refreshed);
+        assert.deepEqual(rollback.created, [conventions]);
+        assert.deepEqual(sorted(rollback.refreshed), rollbackRefreshed);
         assert.deepEqual(managedWarnings(rollback), []);
         await noManagedBackups();
         await noBakFiles();
         await assert.rejects(readFile(path.join(repo, parallelism)), { code: "ENOENT" });
+        await assert.rejects(readFile(path.join(repo, branches)), { code: "ENOENT" });
         for (const file of [...base.changed, ...base.kept]) {
           assert.deepEqual(await readFile(path.join(repo, file)), released[file], file);
         }

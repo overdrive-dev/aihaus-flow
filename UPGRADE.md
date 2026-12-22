@@ -1,18 +1,18 @@
-# Upgrade to AIHAUS Flow 1.22.0
+# Upgrade to AIHAUS Flow 1.23.0
 
-Use a pinned 1.22.0 source checkout or, once published, its versioned release
+Use a pinned 1.23.0 source checkout or, once published, its versioned release
 package. Node.js 22+ and Git are required.
 
-## Upgrade from 1.21.0 or 1.20.0
+## Upgrade from 1.22.0, 1.21.0, or 1.20.0
 
 1. Pause writers and snapshot tracked and untracked project state. Record the
    old package ref, tracker mode, and provider. Keep config, local kanban,
    project memory, extensions, history, and filled execution documents.
 2. From the consumer Git root, run
-   `node <pinned-1.22.0-source>/pkg/setup.mjs --target . --check --json`.
+   `node <pinned-1.23.0-source>/pkg/setup.mjs --target . --check --json`.
    A release package provides the equivalent `aihaus init --target . --check --json`.
    Compare local files against both pinned versions before applying the upgrade.
-   From 1.21.0, the managed history recognizes every shipped file, so
+   From 1.21.0 or 1.22.0, the managed history recognizes every shipped file, so
    unchanged files are replaced without `Local edit` backups; real local
    edits are still preserved.
 3. Review preserved local content and resolve any collision before writing.
@@ -53,6 +53,40 @@ manifest is present outside its inventory. Use the pinned setup procedure
 above for 1.21.0 and 1.22.0. Automated adoption of either version through
 `flow-sync` requires a future Factory change. The 1.22.0 read paths for the
 map, refresh, feature room, roles, contracts, and tools are unchanged.
+1.23.0 also uses the pinned setup procedure; its read paths are unchanged and
+the new contract sits beside the others.
+
+## What 1.23.0 changes
+
+1.23.0 adds one contract and points the existing contracts, conventions, and
+roles to it. Both manifests keep their exact schemas, and the rooms and the map
+are unchanged.
+
+- Branch flow: `.aihaus/contracts/branches.md` holds eleven rules. Card
+  branches start from `origin/main`, with two declared exceptions and never
+  from `origin/dev`; `dev` stays a preview that never enters a card branch,
+  `staging`, or `main`; staging and production batches admit only the cards in
+  their manifest under a local gate; migrations are reserved, chained, and run
+  in `dev` first; and `dev` is resynchronized only by a normal merge of `main`.
+  `contracts/harness.md`, `contracts/ops-safety.md`, and `conventions.md` point
+  to it, and `roles/orchestrator.md`, `roles/implementer.md`,
+  `roles/reviewer.md`, and `roles/verifier.md` load it through their Inputs.
+- The contract is normative only: setup creates no branch, changes no ref, and
+  ships no executable batch gate. A project with only `main` keeps starting
+  card branches from `origin/main`, and the `dev` and `staging` rules do not
+  apply to it.
+- Seeded kanban README: an upgrade keeps the existing
+  `.aihaus/memory/kanban/README.md`. New native installations receive the
+  branch-origin pointer there; existing projects get the rule through the
+  managed files and may add the pointer to their own README.
+- Safe refusal: if `.aihaus/contracts/branches.md` already exists with project
+  bytes, the preview stops with `upgrade collision` (exit 2) and writes
+  nothing, even with `--force`. Move the file to a project-owned location,
+  verify its bytes, and run the preview and apply steps again.
+- `.aihaus/contracts/harness.md` loses three orphaned truncation lines at its
+  top. A real local edit to it is still preserved as a `Local edit` backup.
+- After the upgrade, confirm the contract exists, `icm-verify.mjs` passes, and
+  a second preview reports `changesRequired: false`.
 
 ## What 1.22.0 changes
 
@@ -87,6 +121,28 @@ aihaus.installation.v1 and `.aihaus/icm-manifest.json` keeps aihaus.icm.v1.
 - After the upgrade, confirm both contracts exist, `icm-verify.mjs` passes, and
   a second preview reports `changesRequired: false`.
 
+## Roll back to 1.22.0
+
+1. Pause writers and snapshot current data. Compare
+   `.aihaus/contracts/branches.md`, `.aihaus/contracts/harness.md`,
+   `.aihaus/contracts/ops-safety.md`, `.aihaus/conventions.md`, and the four
+   `.aihaus/roles/` files `orchestrator.md`, `implementer.md`, `reviewer.md`, and
+   `verifier.md` to the pinned 1.23.0 bytes. Move any project edit to a
+   project-owned location.
+2. Save those eight files outside their active paths. The 1.22.0 installer does
+   not know the 1.23.0 digests or the 1.23.0 version: if any of the seven changed
+   files is still in place, its preview stops with `upgrade collision` (exit 2)
+   and writes nothing. It does not back the files up for you, and it keeps a
+   `branches.md` left in place as unknown content, so move it too.
+3. Preview and apply the pinned 1.22.0 installer. It recreates the seven 1.22.0
+   files and leaves no `.aihaus/contracts/branches.md`. Keep both manifests in
+   place; their schemas do not change.
+4. Verify `.aihaus/VERSION`, both manifests, `icm-verify.mjs`, tracker mode, and
+   a second preview with `changesRequired: false` before resuming writers.
+
+To return to 1.21.0, complete the rollback to 1.22.0 first, then follow the
+next section.
+
 ## Roll back to 1.21.0
 
 1. Pause writers and snapshot current data. Compare
@@ -99,7 +155,10 @@ aihaus.installation.v1 and `.aihaus/icm-manifest.json` keeps aihaus.icm.v1.
    not know the 1.22.0 digests or the 1.22.0 version: if any of the nine changed
    files is still in place, its preview stops with `upgrade collision` (exit 2)
    and writes nothing. It does not back the files up for you, and it keeps
-   `autonomy.md` or `parallelism.md` left in place as unknown content.
+   `autonomy.md` or `parallelism.md` left in place as unknown content. If you
+   skip the rollback to 1.22.0, compare against the pinned 1.23.0 bytes and also
+   save `.aihaus/contracts/branches.md` and `.aihaus/conventions.md`, thirteen
+   files in total.
 3. Preview and apply the pinned 1.21.0 installer. It recreates the nine 1.21.0
    files and leaves no `.aihaus/contracts/autonomy.md` or
    `.aihaus/contracts/parallelism.md`. Keep both manifests in place; their
@@ -117,9 +176,9 @@ next section.
    local files inside managed directories have a recoverable copy. The old
    installer may refuse an unexpected path or replace a whole managed directory.
 2. Keep the compatible .aihaus/manifest.json in place. If the rollback to
-   1.21.0 was skipped, save `.aihaus/contracts/autonomy.md` and
-   `.aihaus/contracts/parallelism.md` outside their active paths; 1.20.0 treats
-   both as collisions. Compare the ICM
+   1.21.0 was skipped, save `.aihaus/contracts/autonomy.md`,
+   `.aihaus/contracts/branches.md`, and `.aihaus/contracts/parallelism.md`
+   outside their active paths; 1.20.0 treats all three as collisions. Compare the ICM
    manifest and changed or new tools to the reviewed 1.21.0 bytes. Save
    .aihaus/icm-manifest.json, .aihaus/tools/install-manifest.mjs,
    .aihaus/tools/icm-verify.mjs, and .aihaus/tools/evidence-reuse.mjs, if present,

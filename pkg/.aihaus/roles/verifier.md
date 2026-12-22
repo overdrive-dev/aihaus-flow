@@ -6,6 +6,7 @@
 |---|---|---|---|
 | Contract | `.aihaus/contracts/evidence.md` | Completing a file task | Acceptance and evidence |
 | Contract | `.aihaus/contracts/parallelism.md` | Parallel sessions and closure | Isolated session closure |
+| Contract | `.aihaus/contracts/branches.md` | Batch manifests and local gate | Local batch gate and contamination checks |
 
 ## Process
 

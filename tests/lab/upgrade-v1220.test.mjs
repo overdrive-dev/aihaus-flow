@@ -8,30 +8,33 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { readIcmManifest, readInstallationManifest } from "../../pkg/.aihaus/tools/install-manifest.mjs";
 
-// Upgrade and rollback lab for the 1.22.0 release. Run it on the host with
+// Upgrade and rollback lab from the 1.21.0 release and the parallelism change to the current
+// release (1.23.0). Run it on the host with
 // `node --test tests/lab/upgrade-v1220.test.mjs`; it needs the full Git history.
 const root = fileURLToPath(new URL("../..", import.meta.url));
 const current = path.join(root, "pkg/setup.mjs");
 const builder = path.join(root, "tools/build-package-release.mjs");
 const historyBytes = await readFile(path.join(root, "pkg/adapters/managed-history.json"));
 const history = JSON.parse(historyBytes.toString("utf8"));
-const target = "1.22.0";
+const target = "1.23.0";
 const releaseTag = "v" + target;
 const manifest = ".aihaus/manifest.json";
 const icmManifest = ".aihaus/icm-manifest.json";
 const version = ".aihaus/VERSION";
 const autonomy = ".aihaus/contracts/autonomy.md";
 const parallelism = ".aihaus/contracts/parallelism.md";
+const branches = ".aihaus/contracts/branches.md";
+const conventions = ".aihaus/conventions.md";
 const harness = ".aihaus/contracts/harness.md";
 const roles = ["implementer", "orchestrator", "reviewer", "verifier"].map((role) => ".aihaus/roles/" + role + ".md");
 const rooms = ["bugfix", "feature", "research"].map((room) => ".aihaus/rooms/" + room + "/CONTEXT.md");
-const changed = [harness, ".aihaus/contracts/ops-safety.md", ...roles, ...rooms];
+const changed = [harness, ".aihaus/contracts/ops-safety.md", conventions, ...roles, ...rooms];
 const shipped = [
   ".aihaus/MAP.md", ".aihaus/REFRESH.md", ".aihaus/THIRD-PARTY-NOTICES.md",
   ".aihaus/artifacts/CHECKLIST-EXECUCAO.md", ".aihaus/artifacts/RECIBO-FINAL.md",
-  ".aihaus/contracts/adversarial-review.md", autonomy, ".aihaus/contracts/evidence.md", harness,
+  ".aihaus/contracts/adversarial-review.md", autonomy, branches, ".aihaus/contracts/evidence.md", harness,
   ".aihaus/contracts/ops-safety.md", parallelism, ".aihaus/contracts/project-bootstrap.md",
-  ".aihaus/conventions.md", ".aihaus/guides/brownfield.md", ".aihaus/guides/greenfield.md",
+  conventions, ".aihaus/guides/brownfield.md", ".aihaus/guides/greenfield.md",
   ".aihaus/guides/icm.md", ".aihaus/guides/integrity.md", ...roles.slice(0, 2), ".aihaus/roles/planner.md",
   ".aihaus/roles/researcher.md", ...roles.slice(2), ...rooms,
   ".aihaus/tools/evidence-reuse.mjs", ".aihaus/tools/evidence-validate.mjs", ".aihaus/tools/history.mjs",
@@ -39,20 +42,22 @@ const shipped = [
   ".aihaus/tools/path-safety.mjs", ".aihaus/tools/refresh.mjs", ".aihaus/tools/scope-check.mjs",
   ".aihaus/tools/task.mjs", ".aihaus/tools/tracker-config.mjs",
 ];
+// The 37 files 1.22.0 shipped: everything 1.23.0 ships except the branches contract.
+const shipped122 = shipped.filter((file) => file !== branches);
 const bases = [
   {
     name: "1.21.0 release",
     sha: "06eda798c9d154d40ebd0021eb7d62ec9388cab1",
-    added: [autonomy, parallelism],
+    added: [autonomy, branches, parallelism],
     changed,
-    refreshed: [".aihaus/VERSION", ".aihaus/contracts/", ".aihaus/icm-manifest.json", ".aihaus/manifest.json", ".aihaus/roles/", ".aihaus/rooms/"],
+    refreshed: [".aihaus/VERSION", ".aihaus/contracts/", ".aihaus/conventions.md", ".aihaus/icm-manifest.json", ".aihaus/manifest.json", ".aihaus/roles/", ".aihaus/rooms/"],
   },
   {
     name: "parallelism change",
     sha: "b87d4bd77cbee598d98711180c82c46596751f34",
-    added: [],
-    changed: [],
-    refreshed: [".aihaus/VERSION", ".aihaus/icm-manifest.json", ".aihaus/manifest.json"],
+    added: [branches],
+    changed: [harness, ".aihaus/contracts/ops-safety.md", conventions, ...roles],
+    refreshed: [".aihaus/VERSION", ".aihaus/contracts/", ".aihaus/conventions.md", ".aihaus/icm-manifest.json", ".aihaus/manifest.json", ".aihaus/roles/"],
   },
 ];
 const [release121, intermediate] = bases;
@@ -221,21 +226,23 @@ async function assertFactoryPaths(repo, run) {
   assert.equal(typeof status, "object");
 }
 
-// V-16: the managed history lists 1.22.0 exactly and knows every base digest.
-test("V-16 managed history records 1.22.0 and every base digest", () => {
+// V-16: the managed history lists 1.22.0 and 1.23.0 exactly and knows every base digest.
+test("V-16 managed history records 1.22.0, 1.23.0 and every base digest", () => {
   for (const commit of ["06eda798c9d154d40ebd0021eb7d62ec9388cab1", "50849563129fea99de6d3ae7e358a7d5a17c69f0",
     "b87d4bd77cbee598d98711180c82c46596751f34"]) {
     assert.ok(history.commits.includes(commit), commit);
   }
-  assert.equal(shipped.length, 37);
+  assert.equal(shipped122.length, 37);
+  assert.deepEqual(history.versions["1.22.0"], shipped122);
+  assert.equal(shipped.length, 38);
   assert.deepEqual(history.versions[target], shipped);
   assert.deepEqual(sorted(shipped), shipped);
   for (const base of bases) {
     requireCommit(base.sha);
     for (const file of shipped) {
       const shown = git(["show", base.sha + ":pkg/" + file], "buffer");
-      if (base === release121 && base.added.includes(file)) {
-        assert.notEqual(shown.status, 0, file + " is new in 1.22.0");
+      if (base.added.includes(file)) {
+        assert.notEqual(shown.status, 0, file + " is new after " + base.name);
         continue;
       }
       assert.equal(shown.status, 0, file + " at " + base.sha);
@@ -246,7 +253,7 @@ test("V-16 managed history records 1.22.0 and every base digest", () => {
 
 for (const base of bases) {
   for (const mode of ["native", "external"]) {
-    test("V-01..V-09, V-14, V-15 upgrade from " + base.name + " to 1.22.0 and roll back (" + mode + ")", () =>
+    test("V-01..V-09, V-14, V-15 upgrade from " + base.name + " to " + target + " and roll back (" + mode + ")", () =>
       fixture(async ({ lab, repo, run, setup }) => {
         const preserved = preservedFor(mode);
         for (const [file, bytes] of Object.entries(preserved)) await put(repo, file, bytes);
@@ -293,18 +300,22 @@ for (const base of bases) {
         assert.deepEqual(managedWarnings(again), []);
         assert.equal(await treeDigest(path.join(repo, ".aihaus")), before);
 
-        // V-14: move the 1.22.0 files that differ from the base aside, then rerun the base installer.
+        // V-14: move the current files that differ from the base aside, then rerun the base installer.
         const aside = path.join(lab, "rollback-aside");
         for (const file of [...base.added, ...base.changed]) {
           await mkdir(path.dirname(path.join(aside, file)), { recursive: true });
           await rename(path.join(repo, file), path.join(aside, file));
         }
+        // The moved conventions.md is recreated; everything else in the set is refreshed.
+        const rollbackRefreshed = base.refreshed.filter((file) => file !== conventions);
         const rollbackPreview = setup(old, "--check");
-        assert.deepEqual(sorted(rollbackPreview.wouldRefresh), base.refreshed);
+        assert.deepEqual(rollbackPreview.wouldCreate, [conventions]);
+        assert.deepEqual(sorted(rollbackPreview.wouldRefresh), rollbackRefreshed);
         assert.deepEqual(managedWarnings(rollbackPreview), []);
         const rollback = setup(old);
         assert.equal(rollback.taskTracker.mode, mode);
-        assert.deepEqual(sorted(rollback.refreshed), base.refreshed);
+        assert.deepEqual(rollback.created, [conventions]);
+        assert.deepEqual(sorted(rollback.refreshed), rollbackRefreshed);
         assert.deepEqual(managedWarnings(rollback), []);
         await noManagedBackups();
         await noBakFiles();
@@ -398,7 +409,7 @@ test("V-18 rollback to 1.21.0 without moving the changed files is refused before
       assert.deepEqual(await manifests(), upgradedManifests);
       assert.deepEqual(await listFiles(path.join(repo, ".aihaus/backups/managed")), []);
     }
-    // Each of the nine changed files alone is enough to stop it.
+    // Each of the ten changed files alone is enough to stop it.
     const aside = path.join(lab, "rollback-aside");
     for (const file of changed) {
       await mkdir(path.dirname(path.join(aside, file)), { recursive: true });
@@ -411,17 +422,17 @@ test("V-18 rollback to 1.21.0 without moving the changed files is refused before
       assert.ok(error.includes(file) || error.includes(file.split("/").join(path.sep)), error);
       await rename(path.join(repo, file), path.join(aside, file));
     }
-    // The two new contracts left in place do not stop it and stay untouched.
+    // The three new contracts left in place do not stop it and stay untouched.
     const rollback = setup(old);
     assert.deepEqual(rollback.warnings.filter((warning) => /Local edit|collision/i.test(warning)), []);
     assert.equal(await installedVersion(), "1.21.0");
-    for (const file of [autonomy, parallelism]) {
+    for (const file of [autonomy, branches, parallelism]) {
       assert.deepEqual(await readFile(path.join(repo, file)), await readFile(path.join(root, "pkg", file)), file);
     }
   }));
 
 // V-12/V-13: a local release tarball builds deterministically and upgrades 1.21.0 offline.
-test("V-12/V-13 local 1.22.0 release tarball upgrades the 1.21.0 release offline", () =>
+test("V-12/V-13 local " + target + " release tarball upgrades the 1.21.0 release offline", () =>
   fixture(async ({ lab, repo, run, setup }) => {
     const head = git(["rev-parse", "HEAD"]).stdout.trim();
     assert.match(head, /^[0-9a-f]{40}$/);

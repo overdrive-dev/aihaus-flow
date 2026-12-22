@@ -18,6 +18,10 @@
   unrelated outcomes use separate worktrees. When full-suite cost justifies
   batching, an authorized orchestrator may integrate multiple individually
   reviewed commits in a batch PR after proving patch equivalence.
+- Card branches follow `contracts/branches.md`: they start from `origin/main`,
+  never from `dev`, and `dev` never enters a card branch, `staging`, or `main`.
+  Patch equivalence proves that a batched commit belongs to its card; it opens
+  no exception to the batch manifest.
 - Coordination-only parent tasks do not own a product diff. Their independently
   deliverable child tasks each receive their own worktree.
 - The kanban in a worktree is a branch-local snapshot, not a globally synchronized

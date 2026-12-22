@@ -1,6 +1,3 @@
-Warning: truncated output (original token count: 39035)
-Total output lines: 3004
-
 # Contract: harness
 
 ## Authority
@@ -57,7 +54,7 @@ At task start, after compaction or handoff, and when the branch or relevant sour
    `Log`. Reuse that record when resuming instead of relying on conversation history. The feature room's quick path needs only its log record.
 ## Delegation
 
-Delegate with the task path, outcome, acceptance criteria, branch/worktree and base or candidate SHA, owned files, relevant instruction and memory paths,
+Delegate with the task path, outcome, acceptance criteria, branch/worktree with origin ref and base or candidate SHA (`branches.md`), owned files, relevant instruction and memory paths,
 any other source to read by path and revision, unresolved gaps, and required checks. Workers verify those sources before editing; copied summaries and
 other local copies do not replace them. The designated writer promotes durable verified findings and explicit owner decisions with provenance at meaningful
 checkpoints. Keep transient progress and unresolved candidates in the task.
@@ -185,6 +182,7 @@ through their applicable gates in one PR per round and destination.
 Give every wait an owner and deadline. Within 1 hour, the PO and queue owner decide whether to release or decouple the prerequisite, or remove the
 dependent card from the current goal. After 2 hours of waiting, park the blocking card outside the front of the queue. When it returns, reanchor it on the
 destination's current `HEAD`, recheck affected evidence and conflicts, and include it in a subsequent clean batch.
+Branch origin, `dev` isolation, staging and production batch manifests with local gate checks, and `dev` resynchronization follow `branches.md`.
 
 ## Safety
 P0.2 assigns creation and removal of task worktrees, branches, and disposable containers exclusively to the Tech Lead (`orchestrator`). Preserve resources

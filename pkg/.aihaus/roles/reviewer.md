@@ -6,6 +6,7 @@
 |---|---|---|---|
 | Contract | `.aihaus/contracts/adversarial-review.md` | Spec review | Review and evidence |
 | Contract | `.aihaus/contracts/parallelism.md` | Parallel sessions and closure | Isolated session closure |
+| Contract | `.aihaus/contracts/branches.md` | Batch manifests and local gate | Unlisted commits and branch isolation review |
 
 ## Process
 
