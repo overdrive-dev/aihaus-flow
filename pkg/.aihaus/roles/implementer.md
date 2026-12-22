@@ -6,6 +6,7 @@
 |---|---|---|---|
 | Contract | `.aihaus/contracts/harness.md` | Execution | Work scope and acceptance |
 | Contract | `.aihaus/contracts/parallelism.md` | Transient failure retry | Automatic retry guardrail |
+| Contract | `.aihaus/contracts/branches.md` | Branch origins and dev isolation | Card branch origin, dev conflicts and migrations |
 
 ## Process
 

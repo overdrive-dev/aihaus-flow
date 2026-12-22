@@ -292,9 +292,9 @@ test("PAR-21 setup, inventory and runner register the contract and its test", as
   assert.doesNotMatch(runner, /upgrade-parallelism/);
 });
 
-test("PAR-22 / I4 version is 1.22.0 and managed history only grows", async () => {
-  assert.equal((await readRoot("pkg/VERSION")).trim(), "1.22.0");
-  assert.equal(JSON.parse(await readRoot("pkg/package.json")).version, "1.22.0");
+test("PAR-22 / I4 version is 1.23.0 and managed history only grows", async () => {
+  assert.equal((await readRoot("pkg/VERSION")).trim(), "1.23.0");
+  assert.equal(JSON.parse(await readRoot("pkg/package.json")).version, "1.23.0");
   const history = JSON.parse(await readRoot("pkg/adapters/managed-history.json"));
   for (const commit of ["06eda798c9d154d40ebd0021eb7d62ec9388cab1", "50849563129fea99de6d3ae7e358a7d5a17c69f0",
     "b87d4bd77cbee598d98711180c82c46596751f34"]) {

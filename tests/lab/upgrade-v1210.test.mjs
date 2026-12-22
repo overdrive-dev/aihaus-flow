@@ -93,7 +93,7 @@ for (const mode of ["native", "external"]) {
     await put(repo, retired, run("git", ["show", "v1.3.0:pkg/" + retired], root));
     assert.ok(setup(current).removed.includes(retired));
     const packageVersion = (await readFile(path.join(root, "pkg/VERSION"), "utf8")).trim();
-    assert.equal(packageVersion, "1.22.0");
+    assert.equal(packageVersion, "1.23.0");
     const activeV121 = await readV120Manifest(repo);
     assert.equal(activeV121.status, "valid");
     assert.deepEqual(activeV121.data, { ...legacyManifest.data, flow_version: packageVersion });
@@ -117,6 +117,8 @@ for (const mode of ["native", "external"]) {
     // 1.20.0 treats any path it does not ship as a collision; verify and roll back the post-1.21.0 addition first.
     assert.match(run(process.execPath, [old, "--target", repo, "--check"], repo, 2), /\.aihaus[\\/]contracts[\\/]autonomy\.md/);
     await rename(path.join(repo, ".aihaus/contracts/autonomy.md"), path.join(lab, "autonomy.md"));
+    assert.match(run(process.execPath, [old, "--target", repo, "--check"], repo, 2), /\.aihaus[\\/]contracts[\\/]branches\.md/);
+    await rename(path.join(repo, ".aihaus/contracts/branches.md"), path.join(lab, "branches.md"));
     assert.match(run(process.execPath, [old, "--target", repo, "--check"], repo, 2), /\.aihaus[\\/]contracts[\\/]parallelism\.md/);
     await rename(path.join(repo, ".aihaus/contracts/parallelism.md"), path.join(lab, "parallelism.md"));
     assert.match(run(process.execPath, [old, "--target", repo, "--check"], repo, 2), /\.aihaus[\\/]tools/);

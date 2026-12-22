@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { readIcmManifest, readInstallationManifest } from "../../pkg/.aihaus/tools/install-manifest.mjs";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
-// Released 1.21.0 package; 1.22.0 ships the autonomy contract.
+// Released 1.21.0 package; 1.22.0 shipped the autonomy contract and 1.23.0 still ships it.
 const base = "06eda798c9d154d40ebd0021eb7d62ec9388cab1";
 const current = path.join(root, "pkg/setup.mjs");
 const manifest = ".aihaus/manifest.json";
@@ -23,9 +23,11 @@ const changed = [
   ".aihaus/rooms/feature/CONTEXT.md",
   ".aihaus/rooms/research/CONTEXT.md",
 ];
-// Later changes 1.22.0 also ships; the 1.21.0 rollback moves them aside too.
+// Later changes 1.23.0 also ships; the 1.21.0 rollback moves them aside too.
 const later = [
   ".aihaus/contracts/parallelism.md",
+  ".aihaus/contracts/branches.md",
+  ".aihaus/conventions.md",
   ".aihaus/roles/implementer.md",
   ".aihaus/roles/reviewer.md",
   ".aihaus/roles/verifier.md",
@@ -67,7 +69,7 @@ async function fixture(runTest) {
 const sorted = (list) => [...list].sort();
 const directories = [".aihaus/contracts/", ".aihaus/roles/", ".aihaus/rooms/"];
 // The version bump also refreshes .aihaus/VERSION and both generated manifests.
-const refreshedPaths = [".aihaus/VERSION", ".aihaus/contracts/", ".aihaus/icm-manifest.json", ".aihaus/manifest.json", ".aihaus/roles/", ".aihaus/rooms/"];
+const refreshedPaths = [".aihaus/VERSION", ".aihaus/contracts/", ".aihaus/conventions.md", ".aihaus/icm-manifest.json", ".aihaus/manifest.json", ".aihaus/roles/", ".aihaus/rooms/"];
 const managedWarnings = (result) => result.warnings.filter((warning) => /Local edit|Unknown content|collision/i.test(warning));
 
 for (const mode of ["native", "external"]) {
@@ -108,7 +110,7 @@ for (const mode of ["native", "external"]) {
       const noBakFiles = async () => assert.deepEqual((await readdir(path.join(repo, ".aihaus"), { recursive: true }))
         .filter((file) => file.endsWith(".bak")), []);
 
-      // Upgrade to 1.22.0: managed history must recognize every 1.21.0 file.
+      // Upgrade to 1.23.0: managed history must recognize every 1.21.0 file.
       const preview = setup(current, "--check");
       assert.equal(preview.changesRequired, true);
       assert.deepEqual(preview.wouldCreate, []);
@@ -124,36 +126,41 @@ for (const mode of ["native", "external"]) {
       for (const file of changed) {
         assert.deepEqual(await readFile(path.join(repo, file)), await readFile(path.join(root, "pkg", file)), file);
       }
-      assert.equal((await readFile(path.join(repo, version), "utf8")).trim(), "1.22.0");
-      // Both manifests keep their schemas; only flow_version moves to 1.22.0.
+      assert.equal((await readFile(path.join(repo, version), "utf8")).trim(), "1.23.0");
+      // Both manifests keep their schemas; only flow_version moves to 1.23.0.
       const upgraded = await readInstallationManifest(repo);
       assert.equal(upgraded.status, "valid");
-      assert.deepEqual(upgraded.data, { ...installation.data, flow_version: "1.22.0" });
+      assert.deepEqual(upgraded.data, { ...installation.data, flow_version: "1.23.0" });
       const upgradedIcm = await readIcmManifest(repo);
       assert.equal(upgradedIcm.status, "valid");
-      assert.deepEqual(upgradedIcm.data, { ...icm.data, flow_version: "1.22.0" });
+      assert.deepEqual(upgradedIcm.data, { ...icm.data, flow_version: "1.23.0" });
       assert.ok(verify().checked.includes(autonomy));
       const second = setup(current, "--check");
       assert.equal(second.changesRequired, false);
       assert.deepEqual(managedWarnings(second), []);
 
-      // Rollback: move the 1.22.0 files aside, then rerun the pinned 1.21.0 installer.
+      // Rollback: move the 1.23.0 files aside, then rerun the pinned 1.21.0 installer.
       const aside = path.join(lab, "autonomy-rollback");
       for (const file of [autonomy, ...changed, ...later]) {
         await mkdir(path.dirname(path.join(aside, file)), { recursive: true });
         await rename(path.join(repo, file), path.join(aside, file));
       }
+      // The moved conventions.md is recreated; everything else in the set is refreshed.
+      const rollbackRefreshed = refreshedPaths.filter((file) => file !== ".aihaus/conventions.md");
       const rollbackPreview = setup(old, "--check");
-      assert.deepEqual(sorted(rollbackPreview.wouldRefresh), refreshedPaths);
+      assert.deepEqual(rollbackPreview.wouldCreate, [".aihaus/conventions.md"]);
+      assert.deepEqual(sorted(rollbackPreview.wouldRefresh), rollbackRefreshed);
       assert.deepEqual(managedWarnings(rollbackPreview), []);
       const rollback = setup(old);
       assert.equal(rollback.taskTracker.mode, mode);
-      assert.deepEqual(sorted(rollback.refreshed), refreshedPaths);
+      assert.deepEqual(rollback.created, [".aihaus/conventions.md"]);
+      assert.deepEqual(sorted(rollback.refreshed), rollbackRefreshed);
       assert.deepEqual(managedWarnings(rollback), []);
       await noManagedBackups();
       await noBakFiles();
       await assert.rejects(readFile(path.join(repo, autonomy)), { code: "ENOENT" });
       await assert.rejects(readFile(path.join(repo, later[0])), { code: "ENOENT" });
+      await assert.rejects(readFile(path.join(repo, later[1])), { code: "ENOENT" });
       for (const file of changed) assert.deepEqual(await readFile(path.join(repo, file)), released[file], file);
       assert.equal((await readFile(path.join(repo, version), "utf8")).trim(), "1.21.0");
       assert.deepEqual(await manifests(), releasedManifests);

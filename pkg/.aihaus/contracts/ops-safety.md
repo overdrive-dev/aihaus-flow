@@ -66,6 +66,12 @@ Use the final receipt for evidence references, notes and P0.2 closeout.
 Parallel release sessions and the automatic retry guardrail for transient
 failures follow `parallelism.md`.
 
+Card branch origins, migration number reservation and chaining with `dev`
+first, the local batch gate without remote CI, and `dev` resynchronization
+only by a normal merge of `main` follow `branches.md`. Resetting, force
+pushing, or recreating `dev` is destructive and needs an explicit owner
+decision.
+
 ## Calibrate operational findings
 
 For the consolidated production gate, issue `NO-GO` (`blocked`) only for a new or irreparable critical risk or
