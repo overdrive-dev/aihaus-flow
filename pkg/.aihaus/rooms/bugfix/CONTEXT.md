@@ -4,6 +4,7 @@ Use the Two Reads Rule: read this room, then the selected role. Follow only
 the applicable Inputs to contract sections and open named task sources as needed.
 
 Use the [implementer](../../roles/implementer.md) for the fix, the [verifier](../../roles/verifier.md) for evidence, and the [reviewer](../../roles/reviewer.md) for adversarial review.
+Escalate per the [orchestrator](../../roles/orchestrator.md) autonomy Inputs.
 
 Use when observed behavior contradicts the intended contract.
 

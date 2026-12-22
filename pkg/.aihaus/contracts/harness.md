@@ -28,7 +28,8 @@ acceptance criteria, and material gaps against their sources.
   business rules, and acceptance criteria with the Product Owner.
 - **Peneira 2 (Owner / Stakeholder).** Follow project governance for security,
   authority and permissions, spending, credentials, critical infrastructure,
-  or migrations that risk downtime or data loss.
+  or migrations that risk downtime or data loss. Apply the standing approvals
+  and the owner escalation filter in `autonomy.md` first.
 
 A blocking refinement question keeps the affected task from opening a worktree or starting code until its gate records a decision. During execution,
 **Anti-Chute (No-Guessing)** pauses only the affected work on a material surprise or blocking doubt until the applicable gate decides. Continue independent,
@@ -166,6 +167,7 @@ from.
 
 Advance every authorized, technically ready PR, card, or batch immediately when its applicable gates and independent reviews pass. A pending human decision
 blocks only the item that depends on it. A decision on another item, an unrelated publication or release, and implicit priority never hold a ready item.
+Cards with the configurable owner prefix (default `VIC:`) need no human acceptance at technical gates; holds on them follow `autonomy.md`.
 
 Hold or sequence a ready item behind another only under an explicit instruction from the owner or Product Owner (PO), or a proven technical dependency on
 shared code, a shared schema, or a resource occupied by a running operation. Record the instruction's source or the dependency's cause and evidence, and

@@ -50,6 +50,47 @@ manifest is present outside its inventory. Use the pinned setup procedure
 above for 1.21.0. Automated adoption of 1.21.0 through `flow-sync` requires
 a future Factory change.
 
+## Autonomy contract (unreleased)
+
+This unreleased change keeps the package version at 1.21.0. It adds
+`.aihaus/contracts/autonomy.md` with six permanent autonomy rules and updates
+`contracts/harness.md`, `contracts/ops-safety.md`, `roles/orchestrator.md`, and
+the three room contexts to route owner escalation through it. `dev` and
+`staging` no longer need human approval except for a new cost, a new external
+credential, or a proven production risk; isolation and external containment stay
+mandatory. Production, destructive, and secret-touching actions keep explicit
+human approval and external containment.
+
+- Compatibility: `.aihaus/manifest.json` keeps the exact aihaus.installation.v1
+  schema and `.aihaus/icm-manifest.json` keeps the exact aihaus.icm.v1 schema.
+  The Factory v0.2 read paths for the map, refresh, feature room, roles,
+  contracts, and tools are unchanged. The Factory v0.2 `flow-sync` limit above
+  still applies; use the pinned setup procedure.
+- Upgrade from 1.21.0: run the pinned preview and apply steps above. The managed
+  history recognizes every file shipped in 1.21.0, so unchanged files are
+  replaced without `Local edit` backups; real local edits are still preserved.
+  Confirm `.aihaus/contracts/autonomy.md` exists, `icm-verify.mjs` passes, and a
+  second preview reports `changesRequired: false`.
+
+### Roll back to 1.21.0
+
+1. Pause writers and snapshot current data. Compare
+   `.aihaus/contracts/autonomy.md`, `.aihaus/contracts/harness.md`,
+   `.aihaus/contracts/ops-safety.md`, `.aihaus/roles/orchestrator.md`, and the
+   three `.aihaus/rooms/*/CONTEXT.md` files to the reviewed candidate bytes.
+   Move any project edit to a project-owned location.
+2. Save those seven files outside their active paths. The 1.21.0 installer does
+   not know the candidate digests: it would back up the six changed files as
+   local edits and keep `autonomy.md` as unknown content.
+3. Preview and apply the pinned 1.21.0 installer. It recreates the six 1.21.0
+   files and leaves no `.aihaus/contracts/autonomy.md`. Keep both manifests in
+   place; their schemas do not change.
+4. Verify `.aihaus/VERSION`, both manifests, `icm-verify.mjs`, tracker mode, and
+   a second preview with `changesRequired: false` before resuming writers.
+
+To return to 1.20.0, complete the rollback to 1.21.0 first, then follow the
+next section.
+
 ## Roll back to 1.20.0
 
 1. Pause writers and snapshot current data. In a disposable copy, compare

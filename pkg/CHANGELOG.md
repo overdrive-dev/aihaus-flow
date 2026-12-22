@@ -1,5 +1,27 @@
 # Changelog
 
+## Unreleased
+
+- Add `.aihaus/contracts/autonomy.md` with six permanent autonomy rules: a
+  one-time restricted deploy and migration path checked by the infrastructure
+  auditor; safe additive migrations (new table, optional column, concurrent
+  index, RLS on an unused table) approved by the PO, RM, SRE, and
+  infrastructure auditor with a staging run, a prior snapshot,
+  `lock_timeout <= 5s` and `statement_timeout <= 8s`; low-risk, fully
+  reversible operational permissions; autonomous `dev` and `staging`; an owner
+  escalation filter limited to money, real production data, customer
+  communication, medium or high security risk, and strategic priority; and
+  owner-prefixed cards (configurable, default `VIC:`) that pass technical gates
+  without human acceptance.
+- The orchestrator loads the contract through its Inputs; harness, ops-safety,
+  and the rooms point to it. `dev` and `staging` keep isolation and external
+  containment. Production, destructive, and secret-touching actions keep
+  explicit human approval and external containment.
+- Migration: the version stays 1.21.0 and both manifest schemas are unchanged.
+  The managed history now records the 1.21.0 files, so upgrading a 1.21.0
+  install creates no false `Local edit` backups. See the
+  [upgrade and rollback guide](https://github.com/overdrive-dev/aihaus-flow/blob/main/UPGRADE.md).
+
 ## 1.21.0 - ICM integrity
 
 - Ship four ICM guides and validate layer budgets, role contracts, and the reference graph.

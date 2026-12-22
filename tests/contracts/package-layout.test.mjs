@@ -35,6 +35,7 @@ test("portable contracts and durable project memory are present", async () => {
   const contracts = (await readdir(path.join(packageRoot, "contracts"))).sort();
   assert.deepEqual(contracts, [
     "adversarial-review.md",
+    "autonomy.md",
     "evidence.md",
     "harness.md",
     "ops-safety.md",

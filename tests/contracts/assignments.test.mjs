@@ -482,7 +482,8 @@ test("operational audit calibration preserves environment approval and containme
   const safety = await text(path.join(packageRoot, "contracts", "ops-safety.md"));
   assertAnchors(safety, [
     "staging/homolog, production, destructive, or secret-touching. Higher risk wins",
-    "Staging, production, destructive, or secret-touching actions require explicit human approval and the appropriate external containment",
+    "`dev` and `staging` actions require environment isolation and the appropriate external containment, and no human approval unless they bring a new cost, a new external credential, or a proven production risk (`autonomy.md`, Rule 4)",
+    "Production, destructive, or secret-touching actions require explicit human approval and the appropriate external containment",
     "online-action-gate.mjs",
     "the gate stays advisory",
     "`NO-GO` (`blocked`) only for a new or irreparable critical risk or for owner-reserved matters / Peneira 2 without the owner's approval",
@@ -493,12 +494,32 @@ test("operational audit calibration preserves environment approval and containme
     "In `dev` and `staging`, verify isolation, no exposure of secrets, no impact on production or critical shared resources, and a documented rollback",
     "strictest scrutiny to `production`",
     "Assess `staging` as a distinct environment from `dev`",
-    "Staging, production, destructive, and secret-touching actions still require explicit human approval and external containment",
+    "Both keep isolation and external containment",
+    "Production, destructive, and secret-touching actions still require explicit human approval and external containment",
     "Delta-Only scope** after the first audit round",
     "Verify closure of earlier critical blockers and check the adjustment for new critical risk",
   ], "ops-safety contract");
-  const stagingExemption = /\bstaging\b[^.!?;\n]*(?:\bwithout\b|\b(?:waive|skip|bypass)\b|\b(?:does|do) not require\b)[^.!?;\n]*\b(?:human approval|external containment)\b|\bstaging\b[^.!?;\n]*\b(?:human approval|external containment)\b[^.!?;\n]*\b(?:optional|not required)\b/i;
-  assert.doesNotMatch(safety.replace(/\s+/g, " "), stagingExemption);
+  // Autonomy Rule 4 lifts human approval in dev and staging only. Isolation and
+  // external containment stay mandatory there, and production, destructive, and
+  // secret-touching work keeps both explicit human approval and containment.
+  const flat = safety.replace(/\s+/g, " ");
+  const exempt = String.raw`(?:\bwithout\b|\b(?:waive|skip|bypass)\b|\b(?:does|do) not require\b)`;
+  const optional = String.raw`\b(?:optional|not required)\b`;
+  const guard = (scope, control) => new RegExp(
+    String.raw`\b(?:${scope})\b[^.!?;]*${exempt}[^.!?;]*\b(?:${control})\b|\b(?:${scope})\b[^.!?;]*\b(?:${control})\b[^.!?;]*${optional}`, "i");
+  const containmentExemption = guard("dev|staging", "isolation|external containment");
+  const productionExemption = guard("production|destructive|secret-touching", "human approval|external containment");
+  assert.doesNotMatch(flat, containmentExemption);
+  assert.doesNotMatch(flat, productionExemption);
+  assert.doesNotMatch(flat, /Staging, production, destructive, or secret-touching actions require explicit human approval/i);
+  for (const [sentence, pattern] of [
+    ["Staging actions may proceed without external containment.", containmentExemption],
+    ["In `dev`, isolation is optional.", containmentExemption],
+    ["Production changes do not require human approval.", productionExemption],
+    ["Secret-touching actions may skip external containment.", productionExemption],
+  ]) {
+    assert.match(sentence, pattern, sentence);
+  }
 });
 
 test("migration contract carries the steps and decision points for both audit modes", async () => {
