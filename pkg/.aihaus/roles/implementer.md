@@ -5,6 +5,7 @@
 | Source | File | Section | Why |
 |---|---|---|---|
 | Contract | `.aihaus/contracts/harness.md` | Execution | Work scope and acceptance |
+| Contract | `.aihaus/contracts/parallelism.md` | Transient failure retry | Automatic retry guardrail |
 
 ## Process
 

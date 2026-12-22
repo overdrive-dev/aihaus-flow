@@ -5,6 +5,7 @@
 | Source | File | Section | Why |
 |---|---|---|---|
 | Contract | `.aihaus/contracts/adversarial-review.md` | Spec review | Review and evidence |
+| Contract | `.aihaus/contracts/parallelism.md` | Parallel sessions and closure | Isolated session closure |
 
 ## Process
 

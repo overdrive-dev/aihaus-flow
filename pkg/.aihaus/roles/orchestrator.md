@@ -6,6 +6,7 @@
 |---|---|---|---|
 | Contract | `.aihaus/contracts/harness.md` | Read-only refinement and decision gates | Intake and integration |
 | Contract | `.aihaus/contracts/autonomy.md` | Autonomy boundary | Owner escalation and standing approvals |
+| Contract | `.aihaus/contracts/parallelism.md` | Slot replenishment | Parallel fronts, sessions and compact state |
 
 ## Process
 

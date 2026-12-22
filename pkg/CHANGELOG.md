@@ -21,6 +21,23 @@
   The managed history now records the 1.21.0 files, so upgrading a 1.21.0
   install creates no false `Local edit` backups. See the
   [upgrade and rollback guide](https://github.com/overdrive-dev/aihaus-flow/blob/main/UPGRADE.md).
+- Add `.aihaus/contracts/parallelism.md`: a zero-token slot replenishment
+  watcher with a configurable floor and no cap on agents or sessions; a failed
+  pipeline stage notifies the owner of its front; a refinement pre-buffer of
+  isolated sessions; no artificial session limit, with each isolated session
+  closed in the same turn as its outcome while keeping its history; a compact
+  active operational state whose periodic keys overwrite earlier values, while
+  delivery history and receipts stay append-only; `staging` and `production`
+  release sessions in parallel; and at most one automatic retry for a transient
+  `Test` or `Build` failure in `dev` or `staging`, never for a deploy, a
+  migration, or `production` without a diagnosis. All defaults live in one
+  table and are configurable within their valid ranges.
+- Harness and ops-safety point to the contract, and the orchestrator,
+  implementer, reviewer, and verifier load it through their Inputs. Gates,
+  approvals, and containment are unchanged.
+- Migration: the version stays 1.21.0 and both manifest schemas are unchanged.
+  The managed history now also records the files of the autonomy change, so
+  upgrading from it creates no false `Local edit` backups.
 
 ## 1.21.0 - ICM integrity
 

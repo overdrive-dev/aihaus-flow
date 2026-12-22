@@ -23,6 +23,13 @@ const changed = [
   ".aihaus/rooms/feature/CONTEXT.md",
   ".aihaus/rooms/research/CONTEXT.md",
 ];
+// Later unreleased changes the candidate also ships; the 1.21.0 rollback moves them aside too.
+const later = [
+  ".aihaus/contracts/parallelism.md",
+  ".aihaus/roles/implementer.md",
+  ".aihaus/roles/reviewer.md",
+  ".aihaus/roles/verifier.md",
+];
 
 async function put(repo, file, bytes) {
   const target = path.join(repo, file);
@@ -124,7 +131,7 @@ for (const mode of ["native", "external"]) {
 
       // Rollback: move the candidate files aside, then rerun the pinned 1.21.0 installer.
       const aside = path.join(lab, "autonomy-rollback");
-      for (const file of [autonomy, ...changed]) {
+      for (const file of [autonomy, ...changed, ...later]) {
         await mkdir(path.dirname(path.join(aside, file)), { recursive: true });
         await rename(path.join(repo, file), path.join(aside, file));
       }
@@ -137,6 +144,7 @@ for (const mode of ["native", "external"]) {
       assert.deepEqual(managedWarnings(rollback), []);
       await noManagedBackups();
       await assert.rejects(readFile(path.join(repo, autonomy)), { code: "ENOENT" });
+      await assert.rejects(readFile(path.join(repo, later[0])), { code: "ENOENT" });
       for (const file of changed) assert.deepEqual(await readFile(path.join(repo, file)), released[file], file);
       assert.equal((await readFile(path.join(repo, version), "utf8")).trim(), "1.21.0");
       assert.deepEqual(await manifests(), releasedManifests);

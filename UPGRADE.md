@@ -72,19 +72,40 @@ human approval and external containment.
   Confirm `.aihaus/contracts/autonomy.md` exists, `icm-verify.mjs` passes, and a
   second preview reports `changesRequired: false`.
 
+## Parallelism contract (unreleased)
+
+This unreleased change also keeps the package version at 1.21.0. It adds
+`.aihaus/contracts/parallelism.md`, which holds the configurable defaults for
+slot replenishment, parallel sessions and their closure, compact operational
+state, parallel release sessions, and the single automatic retry for transient
+`dev` and `staging` failures. It adds a pointer to `contracts/harness.md` and
+`contracts/ops-safety.md` and an input row to `roles/orchestrator.md`,
+`roles/implementer.md`, `roles/reviewer.md`, and `roles/verifier.md`.
+
+- Compatibility: no schema changes. Both manifests keep their exact schemas,
+  and the Factory v0.2 read paths are unchanged. The Factory v0.2 `flow-sync`
+  limit above still applies; use the pinned setup procedure.
+- Upgrade from 1.21.0 or from an installation with the autonomy contract: run
+  the pinned preview and apply steps above. The managed history recognizes the
+  files of both, so unchanged files are replaced without `Local edit` backups.
+  Confirm `.aihaus/contracts/parallelism.md` exists, `icm-verify.mjs` passes,
+  and a second preview reports `changesRequired: false`.
+
 ### Roll back to 1.21.0
 
 1. Pause writers and snapshot current data. Compare
-   `.aihaus/contracts/autonomy.md`, `.aihaus/contracts/harness.md`,
-   `.aihaus/contracts/ops-safety.md`, `.aihaus/roles/orchestrator.md`, and the
-   three `.aihaus/rooms/*/CONTEXT.md` files to the reviewed candidate bytes.
-   Move any project edit to a project-owned location.
-2. Save those seven files outside their active paths. The 1.21.0 installer does
-   not know the candidate digests: it would back up the six changed files as
-   local edits and keep `autonomy.md` as unknown content.
-3. Preview and apply the pinned 1.21.0 installer. It recreates the six 1.21.0
-   files and leaves no `.aihaus/contracts/autonomy.md`. Keep both manifests in
-   place; their schemas do not change.
+   `.aihaus/contracts/autonomy.md`, `.aihaus/contracts/parallelism.md`,
+   `.aihaus/contracts/harness.md`, `.aihaus/contracts/ops-safety.md`, the four
+   `.aihaus/roles/` files `orchestrator.md`, `implementer.md`, `reviewer.md`, and
+   `verifier.md`, and the three `.aihaus/rooms/*/CONTEXT.md` files to the
+   reviewed candidate bytes. Move any project edit to a project-owned location.
+2. Save those eleven files outside their active paths. The 1.21.0 installer does
+   not know the candidate digests: it would back up the nine changed files as
+   local edits and keep `autonomy.md` and `parallelism.md` as unknown content.
+3. Preview and apply the pinned 1.21.0 installer. It recreates the nine 1.21.0
+   files and leaves no `.aihaus/contracts/autonomy.md` or
+   `.aihaus/contracts/parallelism.md`. Keep both manifests in place; their
+   schemas do not change.
 4. Verify `.aihaus/VERSION`, both manifests, `icm-verify.mjs`, tracker mode, and
    a second preview with `changesRequired: false` before resuming writers.
 
@@ -97,7 +118,10 @@ next section.
    installed package-owned paths to both pinned distributions. Verify that
    local files inside managed directories have a recoverable copy. The old
    installer may refuse an unexpected path or replace a whole managed directory.
-2. Keep the compatible .aihaus/manifest.json in place. Compare the ICM
+2. Keep the compatible .aihaus/manifest.json in place. If the rollback to
+   1.21.0 was skipped, save `.aihaus/contracts/autonomy.md` and
+   `.aihaus/contracts/parallelism.md` outside their active paths; 1.20.0 treats
+   both as collisions. Compare the ICM
    manifest and changed or new tools to the reviewed 1.21.0 bytes. Save
    .aihaus/icm-manifest.json, .aihaus/tools/install-manifest.mjs,
    .aihaus/tools/icm-verify.mjs, and .aihaus/tools/evidence-reuse.mjs, if present,

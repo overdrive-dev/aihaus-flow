@@ -115,6 +115,8 @@ for (const mode of ["native", "external"]) {
     // 1.20.0 treats any path it does not ship as a collision; verify and roll back the post-1.21.0 addition first.
     assert.match(run(process.execPath, [old, "--target", repo, "--check"], repo, 2), /\.aihaus[\\/]contracts[\\/]autonomy\.md/);
     await rename(path.join(repo, ".aihaus/contracts/autonomy.md"), path.join(lab, "autonomy.md"));
+    assert.match(run(process.execPath, [old, "--target", repo, "--check"], repo, 2), /\.aihaus[\\/]contracts[\\/]parallelism\.md/);
+    await rename(path.join(repo, ".aihaus/contracts/parallelism.md"), path.join(lab, "parallelism.md"));
     assert.match(run(process.execPath, [old, "--target", repo, "--check"], repo, 2), /\.aihaus[\\/]tools/);
     for (const relative of [icmManifest, ".aihaus/tools/install-manifest.mjs", ".aihaus/tools/icm-verify.mjs", ".aihaus/tools/evidence-reuse.mjs"]) {
       await rename(path.join(repo, relative), path.join(lab, path.basename(relative)));

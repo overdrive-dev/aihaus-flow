@@ -63,6 +63,9 @@ documents for the whole intervention or batch. Keep filled copies outside
 `.aihaus/artifacts/` because setup replaces managed directories wholesale.
 Use the final receipt for evidence references, notes and P0.2 closeout.
 
+Parallel release sessions and the automatic retry guardrail for transient
+failures follow `parallelism.md`.
+
 ## Calibrate operational findings
 
 For the consolidated production gate, issue `NO-GO` (`blocked`) only for a new or irreparable critical risk or

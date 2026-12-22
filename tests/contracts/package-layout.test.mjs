@@ -39,6 +39,7 @@ test("portable contracts and durable project memory are present", async () => {
     "evidence.md",
     "harness.md",
     "ops-safety.md",
+    "parallelism.md",
     "project-bootstrap.md",
   ]);
 
