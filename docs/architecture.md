@@ -156,6 +156,18 @@ Existing installs whose `procedures.md` lacks these sections keep their current
 role selection: one room and one primary role per task. Setup never seeds
 either section. Host watching and messaging are not package state.
 
+`.aihaus/contracts/autonomy.md` fixes six permanent rules that bound owner
+escalation: a one-time restricted deploy and migration path; safe additive
+migrations approved by the PO, release manager, SRE, and infrastructure
+auditor; low-risk, fully reversible operational permissions; autonomous `dev`
+and `staging` inside isolation and external containment; an escalation filter
+limited to money, real production data, customer communication, medium or high
+security risk, and strategic priority; and owner-prefixed cards (default
+`VIC:`) that pass technical gates without human acceptance. The orchestrator
+loads it through its Inputs, rooms reach it only through that role, and
+`ops-safety.md` keeps explicit human approval and external containment for
+production, destructive, and secret-touching work.
+
 The agent chooses how to carry out each request: alone, with a planner and
 executors, in parallel, or through a host workflow engine. Package rules fix
 only what that choice must not lose. A behavior change gets a judgment pass in

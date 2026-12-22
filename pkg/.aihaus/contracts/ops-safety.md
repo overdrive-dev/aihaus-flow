@@ -6,8 +6,12 @@ staging/homolog, production, destructive, or secret-touching. Higher risk wins.
 Before execution, record exact prechecks, commands, expected evidence, smoke
 checks, rollback, stop conditions, credential scope, and containment boundary.
 Read-only/local work may proceed when the repository contract covers it.
-Staging, production, destructive, or secret-touching actions require explicit
-human approval and the appropriate external containment.
+`dev` and `staging` actions require environment isolation and the appropriate
+external containment, and no human approval unless they bring a new cost, a new
+external credential, or a proven production risk (`autonomy.md`, Rule 4).
+Production, destructive, or secret-touching actions require explicit human
+approval and the appropriate external containment. The owner's standing
+approvals in `autonomy.md` count only within their exact conditions.
 
 P0.2 gives exclusive responsibility to the Tech Lead (`orchestrator`) for
 creating and removing task worktrees, branches, and disposable containers. Keep
@@ -47,6 +51,11 @@ holder, verify staging and have rollback ready before one consolidated GO.
 Apply and perform one final check of health and the applicable digest. Follow
 the approved rollback plan if the final check fails.
 
+`autonomy.md` names the authority holder: the PO, RM, SRE, and infrastructure
+auditor for a safe additive migration, and the owner for a destructive or
+downtime migration. Ship packages and migration scripts through its permanent
+restricted path, with the infrastructure Auditor checking each execution.
+
 Consolidate the permission package and the steps to apply, verify, roll back,
 and withdraw temporary access before execution. Use
 `artifacts/CHECKLIST-EXECUCAO.md` and `artifacts/RECIBO-FINAL.md` as the two
@@ -80,9 +89,11 @@ no exposure of secrets, no impact on production or critical shared resources,
 and a documented rollback. Minor performance or resource differences without
 concrete harm go to follow-up. Apply the strictest scrutiny to `production`
 and to interventions that affect production or its shared resources.
-Assess `staging` as a distinct environment from `dev`. Staging, production,
-destructive, and secret-touching actions still require explicit human approval
-and external containment.
+Assess `staging` as a distinct environment from `dev`. Both keep isolation and
+external containment while they settle their own temporary permissions,
+rollback, and technical adjustments. Production, destructive, and
+secret-touching actions still require explicit human approval and external
+containment.
 
 Apply **Delta-Only scope** after the first audit round. Verify closure of
 earlier critical blockers and check the adjustment for new critical risk.
