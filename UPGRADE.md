@@ -1,22 +1,25 @@
-# Upgrade to AIHAUS Flow 1.21.0
+# Upgrade to AIHAUS Flow 1.22.0
 
-Use a pinned 1.21.0 source checkout or, once published, its versioned release
+Use a pinned 1.22.0 source checkout or, once published, its versioned release
 package. Node.js 22+ and Git are required.
 
-## Upgrade from 1.20.0
+## Upgrade from 1.21.0 or 1.20.0
 
 1. Pause writers and snapshot tracked and untracked project state. Record the
    old package ref, tracker mode, and provider. Keep config, local kanban,
    project memory, extensions, history, and filled execution documents.
 2. From the consumer Git root, run
-   `node <pinned-1.21.0-source>/pkg/setup.mjs --target . --check --json`.
+   `node <pinned-1.22.0-source>/pkg/setup.mjs --target . --check --json`.
    A release package provides the equivalent `aihaus init --target . --check --json`.
    Compare local files against both pinned versions before applying the upgrade.
+   From 1.21.0, the managed history recognizes every shipped file, so
+   unchanged files are replaced without `Local edit` backups; real local
+   edits are still preserved.
 3. Review preserved local content and resolve any collision before writing.
    Move conflicting content to a project-owned location and verify its bytes.
    Apply by repeating the preview without `--check`. Setup writes the generated
    manifests atomically before `.aihaus/VERSION` at completion.
-4. Review AGENTS.md and the required root CLAUDE.md, which contains only
+4. From 1.20.0, review AGENTS.md and the required root CLAUDE.md, which contains only
    `@AGENTS.md`. Setup converts the old import-only marked adapter to this line.
    For a root file with project rules, review the migrated fragments under
    `.claude/aihaus-flow-legacy/` together with AGENTS.md and save
@@ -47,61 +50,56 @@ for the map, refresh, feature room, roles, contracts, and tools.
 Factory v0.2 `flow-sync` accepts the `1.19.0` and `1.20.0` markers. In an
 installation marked `1.20.0`, it refuses before writing if the sibling ICM
 manifest is present outside its inventory. Use the pinned setup procedure
-above for 1.21.0. Automated adoption of 1.21.0 through `flow-sync` requires
-a future Factory change.
+above for 1.21.0 and 1.22.0. Automated adoption of either version through
+`flow-sync` requires a future Factory change. The 1.22.0 read paths for the
+map, refresh, feature room, roles, contracts, and tools are unchanged.
 
-## Autonomy contract (unreleased)
+## What 1.22.0 changes
 
-This unreleased change keeps the package version at 1.21.0. It adds
-`.aihaus/contracts/autonomy.md` with six permanent autonomy rules and updates
-`contracts/harness.md`, `contracts/ops-safety.md`, `roles/orchestrator.md`, and
-the three room contexts to route owner escalation through it. `dev` and
-`staging` no longer need human approval except for a new cost, a new external
-credential, or a proven production risk; isolation and external containment stay
-mandatory. Production, destructive, and secret-touching actions keep explicit
-human approval and external containment.
+1.22.0 adds two contracts and points the existing contracts, roles, and rooms
+to them. Both manifests keep their exact schemas: `.aihaus/manifest.json` keeps
+aihaus.installation.v1 and `.aihaus/icm-manifest.json` keeps aihaus.icm.v1.
 
-- Compatibility: `.aihaus/manifest.json` keeps the exact aihaus.installation.v1
-  schema and `.aihaus/icm-manifest.json` keeps the exact aihaus.icm.v1 schema.
-  The Factory v0.2 read paths for the map, refresh, feature room, roles,
-  contracts, and tools are unchanged. The Factory v0.2 `flow-sync` limit above
-  still applies; use the pinned setup procedure.
-- Upgrade from 1.21.0: run the pinned preview and apply steps above. The managed
-  history recognizes every file shipped in 1.21.0, so unchanged files are
-  replaced without `Local edit` backups; real local edits are still preserved.
-  Confirm `.aihaus/contracts/autonomy.md` exists, `icm-verify.mjs` passes, and a
-  second preview reports `changesRequired: false`.
+- Autonomy: `.aihaus/contracts/autonomy.md` holds six permanent autonomy rules.
+  `contracts/harness.md`, `contracts/ops-safety.md`, `roles/orchestrator.md`,
+  and the three room contexts route owner escalation through it. `dev` and
+  `staging` no longer need human approval except for a new cost, a new
+  external credential, or a proven production risk; isolation and external
+  containment stay mandatory. Production, destructive, and secret-touching
+  actions keep explicit human approval and external containment.
+- Parallelism: `.aihaus/contracts/parallelism.md` holds the configurable
+  defaults for slot replenishment, parallel sessions and their closure, compact
+  operational state, parallel release sessions, and the single automatic retry
+  for transient `dev` and `staging` failures. `contracts/harness.md` and
+  `contracts/ops-safety.md` point to it, and `roles/orchestrator.md`,
+  `roles/implementer.md`, `roles/reviewer.md`, and `roles/verifier.md` load
+  it through their Inputs.
+- Intermediate installs: an installation made from a source checkout between
+  1.21.0 and 1.22.0, with the autonomy change or with both changes, upgrades
+  through the same pinned preview and apply steps. The managed history
+  recognizes their files, so unchanged files are replaced without `Local edit`
+  backups.
+- Safe refusal: if such an intermediate install has a local edit to
+  `.aihaus/contracts/autonomy.md` or `.aihaus/contracts/parallelism.md`, the
+  preview stops with `upgrade collision` (exit 2) and writes nothing. Move the
+  edited file to a project-owned location, verify its bytes, and run the preview
+  and apply steps again.
+- After the upgrade, confirm both contracts exist, `icm-verify.mjs` passes, and
+  a second preview reports `changesRequired: false`.
 
-## Parallelism contract (unreleased)
-
-This unreleased change also keeps the package version at 1.21.0. It adds
-`.aihaus/contracts/parallelism.md`, which holds the configurable defaults for
-slot replenishment, parallel sessions and their closure, compact operational
-state, parallel release sessions, and the single automatic retry for transient
-`dev` and `staging` failures. It adds a pointer to `contracts/harness.md` and
-`contracts/ops-safety.md` and an input row to `roles/orchestrator.md`,
-`roles/implementer.md`, `roles/reviewer.md`, and `roles/verifier.md`.
-
-- Compatibility: no schema changes. Both manifests keep their exact schemas,
-  and the Factory v0.2 read paths are unchanged. The Factory v0.2 `flow-sync`
-  limit above still applies; use the pinned setup procedure.
-- Upgrade from 1.21.0 or from an installation with the autonomy contract: run
-  the pinned preview and apply steps above. The managed history recognizes the
-  files of both, so unchanged files are replaced without `Local edit` backups.
-  Confirm `.aihaus/contracts/parallelism.md` exists, `icm-verify.mjs` passes,
-  and a second preview reports `changesRequired: false`.
-
-### Roll back to 1.21.0
+## Roll back to 1.21.0
 
 1. Pause writers and snapshot current data. Compare
    `.aihaus/contracts/autonomy.md`, `.aihaus/contracts/parallelism.md`,
    `.aihaus/contracts/harness.md`, `.aihaus/contracts/ops-safety.md`, the four
    `.aihaus/roles/` files `orchestrator.md`, `implementer.md`, `reviewer.md`, and
    `verifier.md`, and the three `.aihaus/rooms/*/CONTEXT.md` files to the
-   reviewed candidate bytes. Move any project edit to a project-owned location.
+   pinned 1.22.0 bytes. Move any project edit to a project-owned location.
 2. Save those eleven files outside their active paths. The 1.21.0 installer does
-   not know the candidate digests: it would back up the nine changed files as
-   local edits and keep `autonomy.md` and `parallelism.md` as unknown content.
+   not know the 1.22.0 digests or the 1.22.0 version: if any of the nine changed
+   files is still in place, its preview stops with `upgrade collision` (exit 2)
+   and writes nothing. It does not back the files up for you, and it keeps
+   `autonomy.md` or `parallelism.md` left in place as unknown content.
 3. Preview and apply the pinned 1.21.0 installer. It recreates the nine 1.21.0
    files and leaves no `.aihaus/contracts/autonomy.md` or
    `.aihaus/contracts/parallelism.md`. Keep both manifests in place; their

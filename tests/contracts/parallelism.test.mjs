@@ -292,15 +292,33 @@ test("PAR-21 setup, inventory and runner register the contract and its test", as
   assert.doesNotMatch(runner, /upgrade-parallelism/);
 });
 
-test("PAR-22 / I4 version stays 1.21.0 and managed history only grows", async () => {
-  assert.equal((await readRoot("pkg/VERSION")).trim(), "1.21.0");
-  assert.equal(JSON.parse(await readRoot("pkg/package.json")).version, "1.21.0");
+test("PAR-22 / I4 version is 1.22.0 and managed history only grows", async () => {
+  assert.equal((await readRoot("pkg/VERSION")).trim(), "1.22.0");
+  assert.equal(JSON.parse(await readRoot("pkg/package.json")).version, "1.22.0");
   const history = JSON.parse(await readRoot("pkg/adapters/managed-history.json"));
-  for (const commit of ["06eda798c9d154d40ebd0021eb7d62ec9388cab1", "50849563129fea99de6d3ae7e358a7d5a17c69f0"]) {
+  for (const commit of ["06eda798c9d154d40ebd0021eb7d62ec9388cab1", "50849563129fea99de6d3ae7e358a7d5a17c69f0",
+    "b87d4bd77cbee598d98711180c82c46596751f34"]) {
     assert.ok(history.commits.includes(commit), commit);
   }
   assert.ok(!history.versions["1.21.0"].includes(".aihaus/contracts/parallelism.md"));
   assert.ok(!history.versions["1.21.0"].includes(".aihaus/contracts/autonomy.md"));
+  // 1.22.0 ships the 35 files of 1.21.0 plus the two new contracts, sorted.
+  const shipped = history.versions["1.22.0"];
+  assert.equal(shipped.length, 37);
+  assert.deepEqual(shipped, [...history.versions["1.21.0"], ".aihaus/contracts/autonomy.md",
+    ".aihaus/contracts/parallelism.md"].sort());
+  // LF digests of the files that changed after the autonomy commit in the parallelism commit.
+  for (const [file, digest] of Object.entries({
+    ".aihaus/contracts/harness.md": "0fba1216470ef599d5e8a72174aba54b11c34a15aedbb996e63f5d99e3240732",
+    ".aihaus/contracts/ops-safety.md": "dc42a6d6b607dc3b50f1cf3dedb0125a9e847697d5772cd8565f4e82ceef538a",
+    ".aihaus/contracts/parallelism.md": "249078eccbcb2199eecf89cd4e663935b2b4fbef84bbb54ff5323033b22a0e10",
+    ".aihaus/roles/implementer.md": "aa395261f4fd15123e148e2461ac1c35c8ebc0f703ae41e0f3b2e9c3ada7758e",
+    ".aihaus/roles/orchestrator.md": "65537066343fff04707b6d7b0a4c2666dcafc362884777a700de98d740ef0740",
+    ".aihaus/roles/reviewer.md": "427d8d55233a97e0582ab3086898d44fb58faad7bd80a8983d033c13402bf905",
+    ".aihaus/roles/verifier.md": "9acd4f79db6f633ecb8bc06f5450dbb32a9e56d72117847400c62a19adb0b78a",
+  })) {
+    assert.ok(history.files[file].includes(digest), file);
+  }
   // LF digests of the files that changed after 1.21.0 in the autonomy commit.
   for (const [file, digest] of Object.entries({
     ".aihaus/contracts/autonomy.md": "3769475f15cfa92f82adfc3501ab385285e6c55629c6daa19e39eb937fad807a",

@@ -89,14 +89,14 @@ tag you are installing, not the copy from `main`.
 
 ## Set up from a GitHub Release
 
-Release install pin for `v1.21.0` (available once published):
+Release install pin for `v1.22.0` (available once published):
 
 ```bash
-npm exec --yes --package=https://github.com/overdrive-dev/aihaus-flow/releases/download/v1.21.0/aihaus-flow-v1.21.0.tgz -- aihaus init --target . --json
+npm exec --yes --package=https://github.com/overdrive-dev/aihaus-flow/releases/download/v1.22.0/aihaus-flow-v1.22.0.tgz -- aihaus init --target . --json
 ```
 
 Until publication, use the source instructions below or replace both occurrences
-of `v1.21.0` with an existing release tag such as `v1.19.0`.
+of `v1.22.0` with an existing release tag such as `v1.19.0`.
 
 This is the go-to command for both the first setup and later updates. npm keeps
 the executable package in its cache; aihaus itself is installed as ordinary
@@ -555,7 +555,7 @@ decision records `Task authority: external` in `decisions.md` or
 `procedures.md`, setup skips recreating empty `memory/kanban/*` folders and
 `task.mjs` rejects write commands so agents cannot create shadow file tasks.
 See [UPGRADE.md](UPGRADE.md) for compatibility from 1.3 through 1.19, managed-path
-collision handling and rollback between 1.20.0 and 1.21.0.
+collision handling and rollback between 1.20.0, 1.21.0, and 1.22.0.
 
 v1.19.0 adds explicit `task_tracker` or `gestor_tarefas` configuration
 in `.aihaus/config.json`. An explicit selection takes precedence over the
