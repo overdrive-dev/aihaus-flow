@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.22.0 - Autonomy and parallelism
 
 - Add `.aihaus/contracts/autonomy.md` with six permanent autonomy rules: a
   one-time restricted deploy and migration path checked by the infrastructure
@@ -17,10 +17,6 @@
   and the rooms point to it. `dev` and `staging` keep isolation and external
   containment. Production, destructive, and secret-touching actions keep
   explicit human approval and external containment.
-- Migration: the version stays 1.21.0 and both manifest schemas are unchanged.
-  The managed history now records the 1.21.0 files, so upgrading a 1.21.0
-  install creates no false `Local edit` backups. See the
-  [upgrade and rollback guide](https://github.com/overdrive-dev/aihaus-flow/blob/main/UPGRADE.md).
 - Add `.aihaus/contracts/parallelism.md`: a zero-token slot replenishment
   watcher with a configurable floor and no cap on agents or sessions; a failed
   pipeline stage notifies the owner of its front; a refinement pre-buffer of
@@ -35,9 +31,16 @@
 - Harness and ops-safety point to the contract, and the orchestrator,
   implementer, reviewer, and verifier load it through their Inputs. Gates,
   approvals, and containment are unchanged.
-- Migration: the version stays 1.21.0 and both manifest schemas are unchanged.
-  The managed history now also records the files of the autonomy change, so
-  upgrading from it creates no false `Local edit` backups.
+- Migration: both manifest schemas are unchanged. The managed history records
+  the 1.21.0 files and the files of the autonomy and parallelism changes, so
+  upgrading 1.21.0 or an intermediate install of either change creates no false
+  `Local edit` backups. An intermediate install with a local edit to
+  `.aihaus/contracts/autonomy.md` or `.aihaus/contracts/parallelism.md` stops
+  with a safe `upgrade collision` (exit 2, nothing written): move the edited
+  file aside and run the upgrade again. To roll back to 1.21.0, first move the
+  eleven files that 1.22.0 changes or adds; a changed file left in place makes
+  the 1.21.0 installer stop with the same safe collision. See the
+  [upgrade and rollback guide](https://github.com/overdrive-dev/aihaus-flow/blob/main/UPGRADE.md).
 
 ## 1.21.0 - ICM integrity
 

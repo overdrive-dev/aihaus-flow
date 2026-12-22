@@ -92,14 +92,16 @@ for (const mode of ["native", "external"]) {
     const retired = ".aihaus/tools/init.mjs";
     await put(repo, retired, run("git", ["show", "v1.3.0:pkg/" + retired], root));
     assert.ok(setup(current).removed.includes(retired));
+    const packageVersion = (await readFile(path.join(root, "pkg/VERSION"), "utf8")).trim();
+    assert.equal(packageVersion, "1.22.0");
     const activeV121 = await readV120Manifest(repo);
     assert.equal(activeV121.status, "valid");
-    assert.deepEqual(activeV121.data, { ...legacyManifest.data, flow_version: "1.21.0" });
+    assert.deepEqual(activeV121.data, { ...legacyManifest.data, flow_version: packageVersion });
     assert.deepEqual(await readInstallationManifest(repo), activeV121);
     const activeIcm = await readIcmManifest(repo);
     assert.equal(activeIcm.status, "valid");
     assert.deepEqual(activeIcm.data, {
-      schema: "aihaus.icm.v1", flow_version: "1.21.0", version: 1,
+      schema: "aihaus.icm.v1", flow_version: packageVersion, version: 1,
       guides: ["icm", "greenfield", "brownfield", "integrity"].map((name) => ".aihaus/guides/" + name + ".md"),
       project_owned: [".aihaus/extensions", ".aihaus/memory/project"],
     });
