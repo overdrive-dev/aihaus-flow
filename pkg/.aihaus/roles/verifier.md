@@ -7,6 +7,7 @@
 | Contract | `.aihaus/contracts/evidence.md` | Completing a file task | Acceptance and evidence |
 | Contract | `.aihaus/contracts/parallelism.md` | Parallel sessions and closure | Isolated session closure |
 | Contract | `.aihaus/contracts/branches.md` | Batch manifests and local gate | Local batch gate and contamination checks |
+| Contract | `.aihaus/contracts/testing.md` | Intermediate integration reuse | Provenance reuse, diff-scoped checks and full local gate without pre-merge CI |
 
 ## Process
 
@@ -17,6 +18,16 @@ digests, and criterion coverage. Reuse valid proof for that candidate SHA. Use
 a clean checkout or export of the candidate SHA for missing checks, uncovered edges, or insufficient
 evidence. Separate regressions introduced by the change
 from pre-existing failures when a baseline is available.
+
+Reuse a proof when its receipt proves provenance and coverage on the same SHA or
+tree SHA and it fits one of the three reuse cases of the evidence contract. In a
+clean checkout of the candidate SHA, run every real coverage gap and each test
+touched by conflict resolution or integration. A log that is absent, partial, or
+from another SHA is a gap to run, not proof; changed content needs a new run.
+Return the commands you ran and the logs you inspected, with exit codes, log
+hashes, and producing SHA and tree SHA. Reused test proof never replaces
+your independent judgment, production review, human acceptance, or a migration
+check.
 
 Use the `[P0]`–`[P3]` matrix in `contracts/adversarial-review.md`, including
 anti-inflation, the `security/threat path` exception, and the mandatory

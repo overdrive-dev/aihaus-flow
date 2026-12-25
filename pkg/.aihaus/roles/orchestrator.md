@@ -8,6 +8,7 @@
 | Contract | `.aihaus/contracts/autonomy.md` | Autonomy boundary | Owner escalation and standing approvals |
 | Contract | `.aihaus/contracts/parallelism.md` | Slot replenishment | Parallel fronts, sessions and compact state |
 | Contract | `.aihaus/contracts/branches.md` | Branch origins and dev isolation | Card branches, staging/production batches and local gates |
+| Contract | `.aihaus/contracts/testing.md` | Intermediate integration reuse | Lean local test pyramid, mutation scope and intermediate reuse |
 
 ## Process
 

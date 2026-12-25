@@ -45,6 +45,7 @@ const requiredSurface = [
   ".aihaus/contracts/autonomy.md",
   ".aihaus/contracts/parallelism.md",
   ".aihaus/contracts/branches.md",
+  ".aihaus/contracts/testing.md",
   ".aihaus/contracts/project-bootstrap.md",
   ".aihaus/roles/orchestrator.md",
   ".aihaus/rooms/feature/CONTEXT.md",

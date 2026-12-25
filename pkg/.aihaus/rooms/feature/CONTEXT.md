@@ -1,7 +1,7 @@
 # Room: feature
 
-Use the Two Reads Rule: read this room, then the selected role. Follow only
-the applicable Inputs to contract sections and open named task sources as needed.
+Two Reads Rule: this room, then the selected role's Inputs and named task
+sources.
 
 Start with the [implementer](../../roles/implementer.md).
 Escalate per the [orchestrator](../../roles/orchestrator.md) autonomy Inputs.
@@ -14,12 +14,12 @@ Escalate per the [orchestrator](../../roles/orchestrator.md) autonomy Inputs.
 
 ## Path
 
-1. State the outcome and Given/When/Then criteria.
-2. Record business-rule gaps in the task or accepted external tracker.
-3. Identify affected callers, tests, and owned files.
-4. Establish a failing acceptance check and verify the smallest fix.
+1. State the outcome, Given/When/Then criteria, and business-rule gaps.
+2. Map affected callers, tests, and owned files.
+3. Establish a failing acceptance check on a new focused check; fix minimally.
+4. Run new/affected tests smallest first via the test runner's fail-fast option; broader checks run locally only without blocking pre-merge remote CI.
 5. Seek independent review for consequential changes.
-6. Promote durable rules and reusable knowledge.
+6. Promote durable rules.
 
 Quick path: for a covered, low-risk, mechanical edit, make the change without
 acceptance criteria, an evidence document, status moves, or planning artifacts,

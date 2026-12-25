@@ -93,7 +93,7 @@ for (const mode of ["native", "external"]) {
     await put(repo, retired, run("git", ["show", "v1.3.0:pkg/" + retired], root));
     assert.ok(setup(current).removed.includes(retired));
     const packageVersion = (await readFile(path.join(root, "pkg/VERSION"), "utf8")).trim();
-    assert.equal(packageVersion, "1.23.0");
+    assert.equal(packageVersion, "1.24.0");
     const activeV121 = await readV120Manifest(repo);
     assert.equal(activeV121.status, "valid");
     assert.deepEqual(activeV121.data, { ...legacyManifest.data, flow_version: packageVersion });
@@ -121,6 +121,8 @@ for (const mode of ["native", "external"]) {
     await rename(path.join(repo, ".aihaus/contracts/branches.md"), path.join(lab, "branches.md"));
     assert.match(run(process.execPath, [old, "--target", repo, "--check"], repo, 2), /\.aihaus[\\/]contracts[\\/]parallelism\.md/);
     await rename(path.join(repo, ".aihaus/contracts/parallelism.md"), path.join(lab, "parallelism.md"));
+    assert.match(run(process.execPath, [old, "--target", repo, "--check"], repo, 2), /\.aihaus[\\/]contracts[\\/]testing\.md/);
+    await rename(path.join(repo, ".aihaus/contracts/testing.md"), path.join(lab, "testing.md"));
     assert.match(run(process.execPath, [old, "--target", repo, "--check"], repo, 2), /\.aihaus[\\/]tools/);
     for (const relative of [icmManifest, ".aihaus/tools/install-manifest.mjs", ".aihaus/tools/icm-verify.mjs", ".aihaus/tools/evidence-reuse.mjs"]) {
       await rename(path.join(repo, relative), path.join(lab, path.basename(relative)));

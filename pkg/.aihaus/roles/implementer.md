@@ -7,6 +7,7 @@
 | Contract | `.aihaus/contracts/harness.md` | Execution | Work scope and acceptance |
 | Contract | `.aihaus/contracts/parallelism.md` | Transient failure retry | Automatic retry guardrail |
 | Contract | `.aihaus/contracts/branches.md` | Branch origins and dev isolation | Card branch origin, dev conflicts and migrations |
+| Contract | `.aihaus/contracts/testing.md` | Local diff-scoped dev tests | Diff-scoped fail-fast tests, focused negative proof and mutation bounds |
 
 ## Process
 
@@ -30,6 +31,15 @@ The receipt records criteria, assertions, exact commands, results and exits,
 commit and tree SHAs, sanitized environment, and SHA-256 of raw logs. Close the
 isolated session at integration, publication, P0.2, pause, replacement, or
 cancellation and confirm closure at P0.2.
+
+Under `contracts/testing.md`, run only the tests the diff adds or affects, newest
+and smallest first, and stop at the first failure with the test runner's
+fail-fast option. A critical flow gets at least one real integrated test, not
+only mocks. Prove the failure before the fix only on the new focused test, with
+no clones that carry regression blocks. Mutation testing runs only for the
+highest-risk delivery class on an explicit security or product request, as one
+consolidated run. Without pre-merge remote CI that blocks integration, run the
+full suite locally before the verification gate.
 
 ## Outputs
 

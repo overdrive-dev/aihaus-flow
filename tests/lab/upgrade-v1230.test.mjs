@@ -8,14 +8,15 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { readIcmManifest, readInstallationManifest } from "../../pkg/.aihaus/tools/install-manifest.mjs";
 
-// Upgrade and rollback lab from the 1.22.0 release to 1.23.0 (branch flow contract). Run it on
-// the host with `node --test tests/lab/upgrade-v1230.test.mjs`; it needs the full Git history.
+// Upgrade and rollback lab from the 1.22.0 release to the current release (1.24.0), which keeps the
+// branch flow contract of 1.23.0 and adds the testing contract. Run it on the host with
+// `node --test tests/lab/upgrade-v1230.test.mjs`; it needs the full Git history.
 const root = fileURLToPath(new URL("../..", import.meta.url));
 const current = path.join(root, "pkg/setup.mjs");
 const builder = path.join(root, "tools/build-package-release.mjs");
 const historyBytes = await readFile(path.join(root, "pkg/adapters/managed-history.json"));
 const history = JSON.parse(historyBytes.toString("utf8"));
-const target = "1.23.0";
+const target = "1.24.0";
 const baseVersion = "1.22.0";
 const releaseTag = "v" + target;
 const baseSha = "e8ad2d5c113d301e09e59e7c5da1e6566c9213c6";
@@ -25,18 +26,24 @@ const version = ".aihaus/VERSION";
 const autonomy = ".aihaus/contracts/autonomy.md";
 const parallelism = ".aihaus/contracts/parallelism.md";
 const branches = ".aihaus/contracts/branches.md";
+const testing = ".aihaus/contracts/testing.md";
+const evidence = ".aihaus/contracts/evidence.md";
+const adversarial = ".aihaus/contracts/adversarial-review.md";
 const conventions = ".aihaus/conventions.md";
 const harness = ".aihaus/contracts/harness.md";
 const kanbanReadme = ".aihaus/memory/kanban/README.md";
 const roles = ["implementer", "orchestrator", "reviewer", "verifier"].map((role) => ".aihaus/roles/" + role + ".md");
 const rooms = ["bugfix", "feature", "research"].map((room) => ".aihaus/rooms/" + room + "/CONTEXT.md");
-const changed = [harness, ".aihaus/contracts/ops-safety.md", conventions, ...roles];
-const refreshed = [".aihaus/VERSION", ".aihaus/contracts/", ".aihaus/conventions.md", ".aihaus/icm-manifest.json", ".aihaus/manifest.json", ".aihaus/roles/"];
+// The eleven 1.22.0 files that differ in 1.24.0: seven changed by 1.23.0 and four more changed by 1.24.0.
+const changed = [harness, ".aihaus/contracts/ops-safety.md", conventions, ...roles, evidence, adversarial, ...rooms.slice(0, 2)];
+// The nine 1.23.0 files that 1.24.0 changes; ops-safety.md and conventions.md keep their 1.23.0 bytes.
+const changed124 = [harness, ...roles, evidence, adversarial, ...rooms.slice(0, 2)];
+const refreshed = [".aihaus/VERSION", ".aihaus/contracts/", ".aihaus/conventions.md", ".aihaus/icm-manifest.json", ".aihaus/manifest.json", ".aihaus/roles/", ".aihaus/rooms/"];
 const shipped = [
   ".aihaus/MAP.md", ".aihaus/REFRESH.md", ".aihaus/THIRD-PARTY-NOTICES.md",
   ".aihaus/artifacts/CHECKLIST-EXECUCAO.md", ".aihaus/artifacts/RECIBO-FINAL.md",
-  ".aihaus/contracts/adversarial-review.md", autonomy, branches, ".aihaus/contracts/evidence.md", harness,
-  ".aihaus/contracts/ops-safety.md", parallelism, ".aihaus/contracts/project-bootstrap.md",
+  adversarial, autonomy, branches, evidence, harness,
+  ".aihaus/contracts/ops-safety.md", parallelism, ".aihaus/contracts/project-bootstrap.md", testing,
   conventions, ".aihaus/guides/brownfield.md", ".aihaus/guides/greenfield.md",
   ".aihaus/guides/icm.md", ".aihaus/guides/integrity.md", ...roles.slice(0, 2), ".aihaus/roles/planner.md",
   ".aihaus/roles/researcher.md", ...roles.slice(2), ...rooms,
@@ -45,8 +52,10 @@ const shipped = [
   ".aihaus/tools/path-safety.mjs", ".aihaus/tools/refresh.mjs", ".aihaus/tools/scope-check.mjs",
   ".aihaus/tools/task.mjs", ".aihaus/tools/tracker-config.mjs",
 ];
-// The 37 files 1.22.0 shipped: everything 1.23.0 ships except the branches contract.
-const shipped122 = shipped.filter((file) => file !== branches);
+// The 37 files 1.22.0 shipped: everything 1.24.0 ships except the branches and testing contracts.
+const shipped122 = shipped.filter((file) => file !== branches && file !== testing);
+// The 38 files 1.23.0 shipped: everything 1.24.0 ships except the testing contract.
+const shipped123 = shipped.filter((file) => file !== testing);
 const gitUser = ["-c", "user.name=lab", "-c", "user.email=lab@example.invalid", "-c", "commit.gpgsign=false"];
 
 function git(args, encoding = "utf8") {
@@ -226,16 +235,19 @@ function seedMainOnly(run) {
   assert.equal(run("git", ["for-each-ref", "--format=%(refname)", "refs/heads"]), "refs/heads/main\n");
 }
 
-// U-02: the managed history lists 1.23.0 exactly and knows every 1.22.0 digest.
-test("U-02 managed history records 1.23.0 and every 1.22.0 digest", async () => {
+// U-02: the managed history lists 1.23.0 and 1.24.0 exactly and knows every 1.22.0 digest.
+test("U-02 managed history records 1.23.0, 1.24.0 and every 1.22.0 digest", async () => {
   assert.ok(history.commits.includes(baseSha), baseSha);
   assert.equal(shipped122.length, 37);
   assert.deepEqual(history.versions[baseVersion], shipped122);
-  assert.equal(shipped.length, 38);
+  assert.equal(shipped123.length, 38);
+  assert.deepEqual(history.versions["1.23.0"], shipped123);
+  assert.equal(shipped.length, 39);
   assert.deepEqual(history.versions[target], shipped);
   assert.deepEqual(sorted(shipped), shipped);
   assert.equal(shipped.indexOf(branches), 7);
-  assert.equal(Object.hasOwn(history.files, branches), false);
+  assert.equal(shipped.indexOf(testing), 13);
+  assert.equal(Object.hasOwn(history.files, testing), false);
   requireCommit(baseSha);
   assert.notEqual(git(["show", baseSha + ":pkg/" + branches], "buffer").status, 0, "branches.md is new after 1.22.0");
   for (const file of shipped122) {
@@ -246,7 +258,8 @@ test("U-02 managed history records 1.23.0 and every 1.22.0 digest", async () => 
   for (const file of changed) {
     const shown = git(["show", baseSha + ":pkg/" + file], "buffer");
     const currentDigest = sha256(lf(await readFile(path.join(root, "pkg", file))));
-    assert.equal(history.files[file]?.includes(currentDigest), false, file + " current digest stays out of the history");
+    // A file 1.24.0 changes keeps its current digest out; an unchanged one carries its 1.23.0 digest.
+    assert.equal(history.files[file]?.includes(currentDigest), !changed124.includes(file), file + " current digest and the history");
     assert.notEqual(sha256(lf(shown.stdout)), currentDigest, file + " changes");
   }
 });
@@ -309,9 +322,9 @@ for (const mode of ["native", "external"]) {
       assert.deepEqual(managedWarnings(again), []);
       assert.equal(await treeDigest(path.join(repo, ".aihaus")), before);
 
-      // U-17: move the eight files that differ from 1.22.0 aside, then rerun the 1.22.0 installer.
+      // U-17: move the thirteen files that differ from 1.22.0 aside, then rerun the 1.22.0 installer.
       const aside = path.join(lab, "rollback-aside");
-      for (const file of [branches, ...changed]) {
+      for (const file of [branches, testing, ...changed]) {
         await mkdir(path.dirname(path.join(aside, file)), { recursive: true });
         await rename(path.join(repo, file), path.join(aside, file));
       }
@@ -329,6 +342,7 @@ for (const mode of ["native", "external"]) {
       await noManagedBackups();
       await noBakFiles();
       await assert.rejects(readFile(path.join(repo, branches)), { code: "ENOENT" });
+      await assert.rejects(readFile(path.join(repo, testing)), { code: "ENOENT" });
       for (const [file, bytes] of Object.entries(released)) assert.deepEqual(await readFile(path.join(repo, file)), bytes, file);
       assert.equal(await installedVersion(), baseVersion);
       assert.deepEqual(await manifests(), releasedManifests);
@@ -554,7 +568,7 @@ test("U-16 rollback to " + baseVersion + " without moving the changed files is r
       assert.deepEqual(await manifests(), upgradedManifests);
       assert.deepEqual(await listFiles(path.join(repo, ".aihaus/backups/managed")), []);
     }
-    // Each of the seven changed files alone is enough to stop it.
+    // Each of the eleven changed files alone is enough to stop it.
     const aside = path.join(lab, "rollback-aside");
     for (const file of changed) {
       await mkdir(path.dirname(path.join(aside, file)), { recursive: true });
@@ -573,20 +587,20 @@ test("U-16 rollback to " + baseVersion + " without moving the changed files is r
     const rollbackSection = upgrade.slice(upgrade.indexOf("## Roll back to " + baseVersion));
     assert.ok(upgrade.includes("## Roll back to " + baseVersion), "UPGRADE.md documents the rollback");
     const steps = rollbackSection.slice(0, rollbackSection.indexOf("\n## ", 3)).replace(/\s+/g, " ");
-    assert.match(steps, /Save those eight files outside their active paths/);
-    for (const file of [branches, ...changed]) {
+    assert.match(steps, /Save those thirteen files outside their active paths/);
+    for (const file of [branches, testing, ...changed]) {
       assert.ok(steps.includes(file.startsWith(".aihaus/roles/") ? "`" + path.posix.basename(file) + "`" : "`" + file + "`"), file);
     }
   }));
 
-// U-18: a rollback that forgets branches.md keeps it in place as unknown content, as UPGRADE.md warns.
+// U-18: a rollback that moves testing.md but forgets branches.md keeps it as unknown content, as UPGRADE.md warns.
 test("U-18 rollback to " + baseVersion + " that forgets branches.md keeps it as unknown content", () =>
   fixture(async ({ lab, repo, run, setup }) => {
     const old = await installBase(lab, run, setup, "native");
     const { installedVersion, verify, noManagedBackups } = helpers(repo, run);
     setup(current);
     const aside = path.join(lab, "rollback-aside");
-    for (const file of changed) {
+    for (const file of [testing, ...changed]) {
       await mkdir(path.dirname(path.join(aside, file)), { recursive: true });
       await rename(path.join(repo, file), path.join(aside, file));
     }
