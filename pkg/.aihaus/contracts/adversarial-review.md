@@ -30,6 +30,20 @@ load crosses it), and goal-backward verification.
 Output confirmed findings by severity, criterion results, commands actually run,
 and one verdict: `ship`, `ship-with-changes`, or `blocked`.
 
+Reused evidence informs the verdict and never replaces an independent reading of
+the change. Apply these limits to it:
+
+- A log that is missing, incomplete, or from another SHA is a coverage gap, not
+  evidence.
+- Different content gets fresh evidence before a verdict relies on it.
+- Reused evidence covers test proof only; it never replaces review, production
+  review, human acceptance, or a migration check.
+
+A read-only reviewer only names each gap for the orchestrator or a verifier to
+run. Mutation test requests follow `testing.md`: highest-risk delivery class only,
+on explicit request, one consolidated run. The 3/3 approval on the same candidate
+SHA, the `[P0]`–`[P3]` matrix, and Delta-Only scope stay unchanged.
+
 ## Finding severity
 
 Use this matrix for review, QA, and security findings. A verdict with no
@@ -110,7 +124,8 @@ Record each verdict as a receipt with:
   and revision (commit SHA or content hash) instead;
 - scope: `full`, or `recheck` of named earlier findings. For Delta-Only scope,
   also identify the fix diff inspected for new blockers;
-- commands run (or verified logs inspected when shell-less), with exit codes;
+- commands run and logs inspected, with exit codes, log hashes, and the
+  producing SHA and tree SHA;
 - verdict (`ship`, `ship-with-changes`, or `blocked`) and recipient.
 
 A verdict applies only to its candidate SHA or spec revision, or to a

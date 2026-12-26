@@ -89,8 +89,8 @@ Autonomy, `ops-safety.md`, and these rules. The task records who implemented, wh
 
 - Judgment passes. A behavior change gets a judgment pass on its candidate SHA before completion or integration; a covered, low-risk mechanical edit on the
   feature room's quick path needs none. The profile's reviewer, or the reviewer the user names, runs it, preferably from another model family when one is
-  available. When the reviewer runs in a read-only mode without shell execution, the orchestrator or a separate verifier runs the deterministic checks on a
-  clean checkout or export of the candidate SHA and supplies the diff, snapshots, and command logs with exit codes. Only the user's request skips a
+  available. When the reviewer runs in a read-only mode without shell execution, the orchestrator or a separate verifier runs the deterministic checks not covered by reusable evidence
+  with verified provenance on a clean checkout or export of the candidate SHA and supplies the diff, snapshots, and command logs with exit codes. Only the user's request skips a
   required pass: the agent reports the result as unreviewed and names each skipped pass, and a skipped pass satisfies no Autonomy condition, while a valid
   receipt for the unchanged candidate SHA still does. For promotion, apply the deterministic equivalence rules in `evidence.md`: an item proven equivalent
   on owned product files alone still needs the tree or delta proof.
@@ -105,8 +105,8 @@ Autonomy, `ops-safety.md`, and these rules. The task records who implemented, wh
   the task links it by path and revision. Before any dispatch, a judgment pass reviews the spec; its findings return to the planner in a fresh context, at
   most two cycles of pre-code spec review. If the spec still does not pass after two cycles, the affected work pauses and the orchestrator escalates the
   ambiguity to the owner of that decision. Executors (profile executor model) implement the packets in parallel, each in its own files, running their own
-  tests. After all packets, the orchestrator runs the full deterministic suite and allows one rework from its output; a final judgment pass then reviews
-  the candidate SHA. Further corrections follow the review-fix rules below.
+  tests. After all packets, the orchestrator runs the full deterministic suite when no pre-merge remote CI runs it on the candidate SHA and blocks integration; otherwise it runs lean
+  local validation per `testing.md`. It allows one rework from its output; a final judgment pass then reviews the candidate SHA. Further corrections follow the review-fix rules below.
 - Review fixes run in a fresh context (an executor or a new session briefed with the candidate diff and the findings), never by resuming the authoring
   session; continuing the author's conversation, by message or as a fork, counts as resuming. A purely mechanical one-line fix with no new logic may be
   applied by the orchestrator with affected checks rerun and a diff recheck. A fix and its recheck may run in the same host run. A spec amended after its
@@ -124,8 +124,8 @@ Autonomy, `ops-safety.md`, and these rules. The task records who implemented, wh
   matters / Peneira 2, an `ops-safety.md` stop, missing authorization or containment, or before the first remote write without authorization. Continue
   independent authorized work.
 
-Keep orchestration thin: dispatch executors directly, one subagent, CLI run, or host workflow agent per packet or outcome; run the deterministic checks;
-and rely on summaries and `tools/scope-check.mjs`.
+Keep orchestration thin: dispatch executors directly, one subagent, CLI run, or host workflow agent per packet or outcome; run the deterministic checks not
+covered by reusable evidence with verified provenance; and rely on summaries and `tools/scope-check.mjs`.
 ## Execution
 
 Resolve the active task queue in this order:

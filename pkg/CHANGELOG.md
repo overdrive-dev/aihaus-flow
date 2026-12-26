@@ -1,5 +1,37 @@
 # Changelog
 
+## 1.24.0 - Lean local tests
+
+- Add `.aihaus/contracts/testing.md` with three rules for a lean local test
+  pyramid: local dev tests cover only what the diff adds or affects, newest and
+  smallest first, stop at the first failure through the test runner's fail-fast
+  option, and include at least one real integrated test on a critical flow;
+  mutation testing runs only for the highest-risk delivery class on an explicit
+  request, as one consolidated run, and negative proof runs only on the new
+  focused test; an intermediate integration with no functional conflict and
+  the same tree SHA reuses the passing test evidence. A project lacking
+  pre-merge remote CI that blocks integration keeps its full regression suite
+  in the local verification gate.
+- The contract only adds restrictions; where two rules differ, the stricter
+  rule prevails. The 3/3 review on the same candidate SHA, acceptance tests,
+  the verification gate, and cleanup are unchanged.
+- Harness runs only the deterministic checks that reusable evidence does not
+  cover and keeps the full suite after all packets when no pre-merge remote CI
+  blocks integration. Evidence and adversarial review treat a missing,
+  incomplete, or other-SHA log as a coverage gap and record the logs they
+  inspect. The bugfix and feature rooms carry the same test order, and the
+  orchestrator, implementer, reviewer, and verifier load the contract through
+  their Inputs.
+- The managed history now records the 1.23.0 digests, so an upgrade from 1.23.0
+  replaces unchanged files without `Local edit` backups.
+- Compatibility for a project that aligned managed files: a local edit is kept
+  in `.aihaus/backups/managed/<hash>/...` with a `Local edit` warning and the
+  file is replaced by the package text, which already carries the three rules.
+  A local `.aihaus/contracts/testing.md` stops the upgrade with
+  `upgrade collision` (exit 2) before any write, even with `--force`.
+- Rollback to 1.23.0 moves ten files aside first: the new contract and the nine
+  changed contracts, rooms, and roles listed in `UPGRADE.md`.
+
 ## 1.23.0 - Branch flow
 
 - Add `.aihaus/contracts/branches.md` with eleven rules for the branch flow:

@@ -19,7 +19,7 @@ Use when observed behavior contradicts the intended contract.
 1. Reproduce the failure or record why reproduction is impossible.
 2. Identify root cause, not only the reported symptom.
 3. Search for sibling entry points and the same failure class.
-4. Add a regression check that fails on the pre-fix behavior.
-5. Fix the narrow root cause and run affected plus broader checks.
+4. Add a regression check that fails on the pre-fix behavior, proven only on the new focused test with no regression clones.
+5. Fix the narrow root cause. Run new and affected tests, smallest first, through the test runner's fail-fast option, with at least one real integrated test on a critical flow. Broad regression runs in blocking pre-merge remote CI or, lacking it, locally.
 6. Challenge completeness and classify pre-existing test debt separately.
 7. Record a durable gotcha only when it will prevent recurrence.

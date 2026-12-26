@@ -42,6 +42,7 @@ test("portable contracts and durable project memory are present", async () => {
     "ops-safety.md",
     "parallelism.md",
     "project-bootstrap.md",
+    "testing.md",
   ]);
 
   const memory = (await readdir(path.join(packageRoot, "memory", "project"))).sort();

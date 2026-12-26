@@ -1,20 +1,20 @@
-# Upgrade to AIHAUS Flow 1.23.0
+# Upgrade to AIHAUS Flow 1.24.0
 
-Use a pinned 1.23.0 source checkout or, once published, its versioned release
+Use a pinned 1.24.0 source checkout or, once published, its versioned release
 package. Node.js 22+ and Git are required.
 
-## Upgrade from 1.22.0, 1.21.0, or 1.20.0
+## Upgrade from 1.23.0, 1.22.0, 1.21.0, or 1.20.0
 
 1. Pause writers and snapshot tracked and untracked project state. Record the
    old package ref, tracker mode, and provider. Keep config, local kanban,
    project memory, extensions, history, and filled execution documents.
 2. From the consumer Git root, run
-   `node <pinned-1.23.0-source>/pkg/setup.mjs --target . --check --json`.
+   `node <pinned-1.24.0-source>/pkg/setup.mjs --target . --check --json`.
    A release package provides the equivalent `aihaus init --target . --check --json`.
    Compare local files against both pinned versions before applying the upgrade.
-   From 1.21.0 or 1.22.0, the managed history recognizes every shipped file, so
-   unchanged files are replaced without `Local edit` backups; real local
-   edits are still preserved.
+   From 1.21.0, 1.22.0, or 1.23.0, the managed history recognizes every
+   shipped file, so unchanged files are replaced without `Local edit` backups;
+   real local edits are still preserved.
 3. Review preserved local content and resolve any collision before writing.
    Move conflicting content to a project-owned location and verify its bytes.
    Apply by repeating the preview without `--check`. Setup writes the generated
@@ -55,6 +55,44 @@ above for 1.21.0 and 1.22.0. Automated adoption of either version through
 map, refresh, feature room, roles, contracts, and tools are unchanged.
 1.23.0 also uses the pinned setup procedure; its read paths are unchanged and
 the new contract sits beside the others.
+1.24.0 also uses the pinned setup procedure; its read paths are unchanged and the new testing contract sits beside the others.
+
+## What 1.24.0 changes
+
+1.24.0 adds one contract for a lean local test pyramid and aligns the
+contracts, rooms, and roles that describe test runs with it. Both manifests
+keep their exact schemas, and the map is unchanged.
+
+- Testing: `.aihaus/contracts/testing.md` holds three rules. Local dev tests
+  cover only what the diff adds or affects, smallest first, and stop at the
+  first failure, with at least one real integrated test on a critical flow.
+  Mutation testing runs only for the highest-risk delivery class on an explicit
+  request, and negative proof runs only on the new focused test. An
+  intermediate integration with no functional conflict and the same tree SHA
+  reuses the passing test evidence. A project lacking pre-merge remote CI that
+  blocks integration keeps its full regression suite in the local gate.
+- `contracts/harness.md`, `contracts/evidence.md`,
+  `contracts/adversarial-review.md`, `rooms/bugfix/CONTEXT.md`, and
+  `rooms/feature/CONTEXT.md` carry the same rules, and
+  `roles/orchestrator.md`, `roles/implementer.md`, `roles/reviewer.md`, and
+  `roles/verifier.md` load the contract through their Inputs. The 3/3 review
+  on the same candidate SHA, acceptance tests, the verification gate, and
+  cleanup are unchanged.
+- The managed history now records the 1.23.0 digests, so an upgrade from 1.23.0
+  replaces unchanged files without `Local edit` backups.
+- Safe refusal: if `.aihaus/contracts/testing.md` already exists with project
+  bytes, the preview stops with `upgrade collision` (exit 2) and writes
+  nothing, even with `--force`. Move the file to a project-owned location,
+  verify its bytes, and run the preview and apply steps again.
+- Compatibility for a project that aligned managed files: when an installed
+  managed file carries a local edit, the upgrade copies the edited bytes to
+  `.aihaus/backups/managed/<hash>/...`, reports `Local edit`, and replaces
+  the file with the package text. The three rules ship in the 1.24.0 package,
+  so the replacement keeps them. Do not delete the backups, do not use
+  `--force` as a workaround, and do not copy a backup back over the managed
+  file. Move any remaining project rule to a project-owned location.
+- After the upgrade, confirm the contract exists, `icm-verify.mjs` passes, and
+  a second preview reports `changesRequired: false`.
 
 ## What 1.23.0 changes
 
@@ -121,22 +159,49 @@ aihaus.installation.v1 and `.aihaus/icm-manifest.json` keeps aihaus.icm.v1.
 - After the upgrade, confirm both contracts exist, `icm-verify.mjs` passes, and
   a second preview reports `changesRequired: false`.
 
+## Roll back to 1.23.0
+
+1. Pause writers and snapshot current data. Compare
+   `.aihaus/contracts/testing.md`, `.aihaus/contracts/harness.md`,
+   `.aihaus/contracts/evidence.md`, `.aihaus/contracts/adversarial-review.md`,
+   `.aihaus/rooms/bugfix/CONTEXT.md`, `.aihaus/rooms/feature/CONTEXT.md`,
+   `.aihaus/roles/orchestrator.md`, `.aihaus/roles/implementer.md`,
+   `.aihaus/roles/reviewer.md`, and `.aihaus/roles/verifier.md` to the pinned
+   1.24.0 bytes. Move any project edit to a project-owned location.
+2. Save those ten files outside their active paths. The 1.23.0 installer does
+   not know the 1.24.0 digests or the 1.24.0 version: if any of the nine changed
+   files is still in place, its preview stops with `upgrade collision` (exit 2)
+   and writes nothing. It does not back the files up for you, and it keeps a
+   `testing.md` left in place as unknown content (`Unknown content preserved`),
+   so move it too.
+3. Preview and apply the pinned 1.23.0 installer. It recreates the nine 1.23.0
+   files and leaves no `.aihaus/contracts/testing.md`. Keep both manifests in
+   place; their schemas do not change.
+4. Verify `.aihaus/VERSION`, both manifests, `icm-verify.mjs`, tracker mode, and
+   a second preview with `changesRequired: false` before resuming writers.
+
 ## Roll back to 1.22.0
 
 1. Pause writers and snapshot current data. Compare
-   `.aihaus/contracts/branches.md`, `.aihaus/contracts/harness.md`,
-   `.aihaus/contracts/ops-safety.md`, `.aihaus/conventions.md`, and the four
-   `.aihaus/roles/` files `orchestrator.md`, `implementer.md`, `reviewer.md`, and
-   `verifier.md` to the pinned 1.23.0 bytes. Move any project edit to a
-   project-owned location.
-2. Save those eight files outside their active paths. The 1.22.0 installer does
-   not know the 1.23.0 digests or the 1.23.0 version: if any of the seven changed
-   files is still in place, its preview stops with `upgrade collision` (exit 2)
-   and writes nothing. It does not back the files up for you, and it keeps a
-   `branches.md` left in place as unknown content, so move it too.
-3. Preview and apply the pinned 1.22.0 installer. It recreates the seven 1.22.0
-   files and leaves no `.aihaus/contracts/branches.md`. Keep both manifests in
-   place; their schemas do not change.
+   `.aihaus/contracts/branches.md`, `.aihaus/contracts/testing.md`,
+   `.aihaus/contracts/harness.md`, `.aihaus/contracts/ops-safety.md`,
+   `.aihaus/contracts/evidence.md`, `.aihaus/contracts/adversarial-review.md`,
+   `.aihaus/conventions.md`, `.aihaus/rooms/bugfix/CONTEXT.md`,
+   `.aihaus/rooms/feature/CONTEXT.md`, and the four `.aihaus/roles/` files
+   `orchestrator.md`, `implementer.md`, `reviewer.md`, and `verifier.md` to
+   the pinned 1.24.0 bytes. Move any project edit to a project-owned location.
+2. Save those thirteen files outside their active paths. The 1.22.0 installer
+   does not know the 1.23.0 or 1.24.0 digests or versions: if any of the eleven
+   changed files is still in place, its preview stops with `upgrade collision`
+   (exit 2) and writes nothing. It does not back the files up for you, and it
+   keeps a `testing.md` or `branches.md` left in place as unknown content, so
+   move it too.
+   From an installation still at 1.23.0, compare against the pinned 1.23.0
+   bytes and save only the eight files that 1.23.0 changes or adds.
+3. Preview and apply the pinned 1.22.0 installer. It recreates the eleven 1.22.0
+   files and leaves no `.aihaus/contracts/branches.md` or
+   `.aihaus/contracts/testing.md`. Keep both manifests in place; their schemas
+   do not change.
 4. Verify `.aihaus/VERSION`, both manifests, `icm-verify.mjs`, tracker mode, and
    a second preview with `changesRequired: false` before resuming writers.
 
@@ -156,9 +221,10 @@ next section.
    files is still in place, its preview stops with `upgrade collision` (exit 2)
    and writes nothing. It does not back the files up for you, and it keeps
    `autonomy.md` or `parallelism.md` left in place as unknown content. If you
-   skip the rollback to 1.22.0, compare against the pinned 1.23.0 bytes and also
-   save `.aihaus/contracts/branches.md` and `.aihaus/conventions.md`, thirteen
-   files in total.
+   skip the rollback to 1.22.0, compare against the pinned 1.24.0 bytes and also
+   save `.aihaus/contracts/branches.md`, `.aihaus/contracts/testing.md`,
+   `.aihaus/contracts/evidence.md`, `.aihaus/contracts/adversarial-review.md`,
+   and `.aihaus/conventions.md`, sixteen files in total.
 3. Preview and apply the pinned 1.21.0 installer. It recreates the nine 1.21.0
    files and leaves no `.aihaus/contracts/autonomy.md` or
    `.aihaus/contracts/parallelism.md`. Keep both manifests in place; their
@@ -177,9 +243,10 @@ next section.
    installer may refuse an unexpected path or replace a whole managed directory.
 2. Keep the compatible .aihaus/manifest.json in place. If the rollback to
    1.21.0 was skipped, save `.aihaus/contracts/autonomy.md`,
-   `.aihaus/contracts/branches.md`, and `.aihaus/contracts/parallelism.md`
-   outside their active paths; 1.20.0 treats all three as collisions. Compare the ICM
-   manifest and changed or new tools to the reviewed 1.21.0 bytes. Save
+   `.aihaus/contracts/branches.md`, `.aihaus/contracts/parallelism.md`, and
+   `.aihaus/contracts/testing.md` outside their active paths; 1.20.0 treats all
+   four as collisions. Compare the ICM manifest and changed or new tools to the
+   reviewed 1.21.0 bytes. Save
    .aihaus/icm-manifest.json, .aihaus/tools/install-manifest.mjs,
    .aihaus/tools/icm-verify.mjs, and .aihaus/tools/evidence-reuse.mjs, if present,
    outside their active paths. The older setup refuses incompatible tool entries.

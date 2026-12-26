@@ -47,8 +47,8 @@ describing the actual review. For example:
 `{ "rung": "written", "artifact": "review/approved.png" }`.
 Validators check the document contract; source labels and exit codes are not
 cryptographic proof. The verifier inspects execution provenance, artifacts, hashes, and coverage,
-reusing proven results on the same frozen candidate and running missing,
-edge, or insufficient checks.
+reusing proven results on the same frozen candidate and rerunning what
+reusable evidence does not cover: missing, edge, or insufficient checks.
 Reruns use a clean checkout or export of the candidate SHA, not the executor's
 working copy; a check that passes only with files outside the commit (beyond
 documented setup) or environment another test left behind is a defect to
@@ -86,6 +86,18 @@ execution and its criterion coverage, then prove one of these with Git objects:
 Overlap, manual resolution, functional changes, or missing proof require a
 focused test of the affected delta. For AIHAUS Flow, `.github/workflows/package-release.yml`
 runs the full contract regression at release.
+
+Local dev test scope, mutation bounds, and intermediate integration reuse follow
+`testing.md`. A project lacking pre-merge remote CI, AIHAUS Flow included, keeps
+its full regression suite in the local gate. That reuse adds no case to the three
+above. Log reuse also obeys these limits:
+
+- A missing, incomplete, or other-SHA log is a coverage gap, never evidence.
+- Changed content needs new evidence; an older log no longer covers it.
+- The receipt lists commands run and logs inspected: exit codes, log hashes, and
+  producing SHA and tree SHA.
+- Reused evidence covers test proof only. It never replaces judgment, production
+  review, human acceptance, or a migration check.
 
 ## Technical delivery history
 

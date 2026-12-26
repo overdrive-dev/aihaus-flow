@@ -187,6 +187,15 @@ is resynchronized only by a normal merge of `main`. A project with only `main`
 keeps branching from `origin/main`. The harness, `ops-safety.md`, and the
 orchestrator, implementer, reviewer, and verifier Inputs point to it.
 
+`.aihaus/contracts/testing.md` keeps local test runs lean without lowering any
+gate: dev tests cover only what the diff adds or affects and stop at the first
+failure; mutation testing runs only for the highest-risk delivery class on an
+explicit request; and an intermediate integration with the same tree SHA and no
+functional conflict reuses its passing test evidence. A project lacking
+pre-merge remote CI keeps its full regression suite in the local gate. The
+harness, evidence, adversarial review, bugfix and feature rooms, and the
+orchestrator, implementer, reviewer, and verifier Inputs follow it.
+
 The agent chooses how to carry out each request: alone, with a planner and
 executors, in parallel, or through a host workflow engine. Package rules fix
 only what that choice must not lose. A behavior change gets a judgment pass in
