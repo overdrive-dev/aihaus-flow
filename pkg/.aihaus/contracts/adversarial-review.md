@@ -142,3 +142,30 @@ state it requires; absence from current data suffices only for a historical
 state the candidate cannot recreate. Approval is not operational authorization:
 merge permission comes only from the user or an explicit project rule, and
 `ops-safety.md` still applies.
+
+## Clean reanchor review reuse
+
+For every clean reanchor onto an advanced base, this section takes precedence
+over Verdict receipt, including rebases and cherry-picks with equivalent
+patch-id or range-diff results. If the base changes another line in the same
+functional file, reject reuse and require a new 3/3 even for an identical patch.
+
+Carry forward three valid independent approvals from the same source candidate
+SHA only with line-by-line identity of the functional diff and no functional
+conflict or manual conflict resolution. Prove orthogonality in both directions:
+compare the files changed by the base advance with the delivery’s functional
+files, and verify on the reanchored side that those files were untouched by the
+base advance. The guard fails closed if either comparison is inconclusive.
+Exclude only a pure mechanical version bump or a controlled test registration
+change proven to have no functional effect and no loss of test coverage.
+
+For batch reuse require a complete batch manifest, disjoint functional files,
+no adaptation commits, and all three independent approvals for each member
+from that member’s same source candidate SHA. A direct or applicable fail or
+blocked verdict takes precedence over any prior approval. Missing proof, mixed
+source candidates, changed behavior, conflict, overlap, or adaptation rejects
+reuse and requires a new 3/3.
+
+Bind the verified 3/3 to the candidate SHA and retain the verification gate.
+This carries verdicts. The three closed cases for test evidence reuse in
+`evidence.md` carry test proof only.

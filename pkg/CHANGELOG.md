@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.25.0 - Delivery and test flow
+
+- Define when three independent verdicts carry over to a clean reanchor or a
+  disjoint batch, with fresh review whenever proof is incomplete.
+- Admit manifest-backed batches of three to five deliveries of the highest-risk
+  delivery class and isolate migrations and explicitly isolated deliveries.
+- Document automatic test discovery, protected queue precedence, starvation
+  prevention, and cancellation of queued jobs for a superseded SHA.
+- Require verified delivery at the current destination tip before a worktree
+  is released and preserve all branches.
+- Record all managed digests from 1.24.0 for clean upgrades. The release
+  updates five existing contracts and adds no managed paths.
+
 ## 1.24.0 - Lean local tests
 
 - Add `.aihaus/contracts/testing.md` with three rules for a lean local test

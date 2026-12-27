@@ -23,6 +23,8 @@ const headings = [
   "Local diff-scoped dev tests",
   "Mutation testing and focused negative proof",
   "Intermediate integration reuse",
+  "Automatic test discovery",
+  "Shared test queue, starvation prevention, and superseded SHA",
 ];
 
 // Neutrality: no runner, flag, host, person, tracker id, local path, or URL in the managed text.
@@ -217,43 +219,45 @@ test("T-16 setup and runner register the contract and its test", async () => {
   assert.doesNotMatch(runner, /upgrade-v1240/);
 });
 
-test("T-17 version, changelog, README pin and upgrade guide name 1.24.0", async () => {
-  assert.equal(await readRoot("pkg/VERSION"), "1.24.0\n");
-  assert.equal(JSON.parse(await readRoot("pkg/package.json")).version, "1.24.0");
+test("T-17 version, changelog, README pin and upgrade guide name 1.25.0", async () => {
+  assert.equal(await readRoot("pkg/VERSION"), "1.25.0\n");
+  assert.equal(JSON.parse(await readRoot("pkg/package.json")).version, "1.25.0");
   const changelog = await readRoot("pkg/CHANGELOG.md");
   assert.match(changelog, /^## 1\.24\.0 - /m);
-  assert.match(changelog.match(/^## .+$/m)[0], /^## 1\.24\.0 - /);
+  assert.match(changelog.match(/^## .+$/m)[0], /^## 1\.25\.0 - /);
   assert.ok(flat(section(changelog, changelog.match(/^## (1\.24\.0 - .+)$/m)[1])).includes("`.aihaus/contracts/testing.md`"));
   const readme = await readRoot("README.md");
-  assert.ok(readme.includes("Release install pin for `v1.24.0` (available once published):"));
-  assert.ok(readme.includes("releases/download/v1.24.0/aihaus-flow-v1.24.0.tgz"));
+  assert.ok(readme.includes("Release install pin for `v1.25.0` (available once published):"));
+  assert.ok(readme.includes("releases/download/v1.25.0/aihaus-flow-v1.25.0.tgz"));
   assert.ok((await readRoot("docs/architecture.md")).includes("`.aihaus/contracts/testing.md` keeps local test runs lean"));
   const upgrade = await readRoot("UPGRADE.md");
-  assert.match(upgrade, /^# Upgrade to AIHAUS Flow 1\.24\.0\n/);
-  for (const heading of ["What 1.24.0 changes", "Roll back to 1.23.0", "Roll back to 1.22.0", "What 1.23.0 changes"]) {
+  assert.match(upgrade, /^# Upgrade to AIHAUS Flow 1\.25\.0\n/);
+  for (const heading of ["What 1.25.0 changes", "What 1.24.0 changes", "Roll back to 1.24.0", "Roll back to 1.23.0", "Roll back to 1.22.0", "What 1.23.0 changes"]) {
     assert.ok(upgrade.includes(`\n## ${heading}\n`), heading);
   }
   const rollback = section(upgrade, "Roll back to 1.23.0");
-  for (const file of [contract, ...changed]) assert.ok(rollback.includes("`.aihaus/" + file + "`"), file);
-  assert.equal(new Set([...rollback.matchAll(/`\.aihaus\/(?:contracts|rooms|roles)\/[^`]+`/g)].map((match) => match[0])).size, 10);
-  assert.ok(flat(rollback).includes("Save those ten files outside their active paths."));
+  for (const file of [contract, ...changed, "contracts/branches.md", "contracts/ops-safety.md"]) assert.ok(rollback.includes("`.aihaus/" + file + "`"), file);
+  assert.equal(new Set([...rollback.matchAll(/`\.aihaus\/(?:contracts|rooms|roles)\/[^`]+`/g)].map((match) => match[0])).size, 12);
+  assert.ok(flat(rollback).includes("Save those twelve files outside their active paths."));
+  assert.ok(flat(rollback).includes("from 1.24.0, save ten files"));
   assert.ok(flat(rollback).includes("`testing.md` left in place as unknown content (`Unknown content preserved`), so move it too."));
 });
 
 test("T-18 managed history only grows", async () => {
   const history = JSON.parse(await readRoot("pkg/adapters/managed-history.json"));
-  assert.equal(history.commits.length, 12);
-  assert.equal(history.commits.at(-1), "1e3212da1d509dbcb13ad26efb6186a58902e34a");
-  assert.equal(new Set(history.commits).size, 12);
+  assert.equal(history.commits.length, 13);
+  assert.equal(history.commits.at(-1), "ff55ced7ee5f0ec56881a590d9c38c6e7cf37ae9");
+  assert.equal(new Set(history.commits).size, 13);
   assert.deepEqual(Object.fromEntries(Object.entries(history.versions).map(([key, value]) => [key, value.length])), {
     "1.3.0": 23, "1.4.0": 24, "1.10.0": 23, "1.17.0": 24, "1.18.0": 24, "1.19.0": 26,
-    "1.20.0": 29, "1.21.0": 35, "1.22.0": 37, "1.23.0": 38, "1.24.0": 39,
+    "1.20.0": 29, "1.21.0": 35, "1.22.0": 37, "1.23.0": 38, "1.24.0": 39, "1.25.0": 39,
   });
   const testing = ".aihaus/contracts/testing.md";
   assert.ok(!history.versions["1.23.0"].includes(testing));
   assert.deepEqual(history.versions["1.24.0"], [...history.versions["1.23.0"], testing].sort());
   assert.equal(history.versions["1.24.0"].indexOf(testing), 13);
-  // Digest counts in 1.23.0; the eight files that 1.24.0 completes gain exactly one.
+  assert.deepEqual(history.versions["1.25.0"], history.versions["1.24.0"]);
+  // Digest counts in 1.23.0 before the additions in the two later releases.
   const base = {
     ".aihaus/INIT.md": 1, ".aihaus/MAP.md": 7, ".aihaus/REFRESH.md": 4, ".aihaus/THIRD-PARTY-NOTICES.md": 1,
     ".aihaus/artifacts/CHECKLIST-EXECUCAO.md": 1, ".aihaus/artifacts/RECIBO-FINAL.md": 1,
@@ -273,15 +277,27 @@ test("T-18 managed history only grows", async () => {
     ".aihaus/contracts/branches.md", ".aihaus/contracts/harness.md", ".aihaus/contracts/ops-safety.md", ".aihaus/conventions.md",
     ".aihaus/roles/implementer.md", ".aihaus/roles/orchestrator.md", ".aihaus/roles/reviewer.md", ".aihaus/roles/verifier.md",
   ];
-  assert.equal(Object.keys(history.files).length, 40);
-  assert.equal(Object.hasOwn(history.files, testing), false);
+  assert.equal(Object.keys(history.files).length, 41);
+  const addedIn125 = [
+    ".aihaus/contracts/adversarial-review.md",
+    ".aihaus/contracts/evidence.md",
+    ".aihaus/contracts/harness.md",
+    ".aihaus/contracts/testing.md",
+    ".aihaus/roles/implementer.md",
+    ".aihaus/roles/orchestrator.md",
+    ".aihaus/roles/reviewer.md",
+    ".aihaus/roles/verifier.md",
+    ".aihaus/rooms/bugfix/CONTEXT.md",
+    ".aihaus/rooms/feature/CONTEXT.md",
+  ];
+  assert.equal(history.files[testing].length, 1);
   for (const [file, digests] of Object.entries(history.files)) {
-    assert.equal(digests.length, (base[file] ?? 0) + (grown.includes(file) ? 1 : 0), file);
+    assert.equal(digests.length, (base[file] ?? 0) + (grown.includes(file) ? 1 : 0) + (addedIn125.includes(file) ? 1 : 0), file);
     assert.deepEqual(digests, [...new Set(digests)].sort(), file);
   }
 });
 
-test("T-19 history records the eight 1.23.0 digests and no current 1.24.0 digest", async () => {
+test("T-19 history keeps the 1.23.0 digests and excludes current 1.25.0 changes", async () => {
   const history = JSON.parse(await readRoot("pkg/adapters/managed-history.json"));
   for (const [file, digest] of Object.entries({
     ".aihaus/contracts/branches.md": "20b2db5ee24ce3f0ba3b6f1a5fde65f3bd054c7e8f7d686d14923a2f3eb027bb",
@@ -295,8 +311,15 @@ test("T-19 history records the eight 1.23.0 digests and no current 1.24.0 digest
   })) {
     assert.ok(history.files[file].includes(digest), file);
   }
-  for (const file of changed) {
-    assert.ok(!history.files[".aihaus/" + file].includes(sha256(await read(file))), file);
+  const updated = new Set([
+    "contracts/adversarial-review.md",
+    "contracts/branches.md",
+    "contracts/evidence.md",
+    "contracts/ops-safety.md",
+    "contracts/testing.md",
+  ]);
+  for (const file of [...new Set([...managed, ...updated])]) {
+    assert.equal(history.files[".aihaus/" + file].includes(sha256(await read(file))), !updated.has(file), file);
   }
 });
 

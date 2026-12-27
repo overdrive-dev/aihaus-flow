@@ -9,14 +9,14 @@ import { fileURLToPath } from "node:url";
 import { readIcmManifest, readInstallationManifest } from "../../pkg/.aihaus/tools/install-manifest.mjs";
 
 // Upgrade and rollback lab from the 1.21.0 release and the parallelism change to the current
-// release (1.24.0). Run it on the host with
+// release (1.25.0). Run it on the host with
 // `node --test tests/lab/upgrade-v1220.test.mjs`; it needs the full Git history.
 const root = fileURLToPath(new URL("../..", import.meta.url));
 const current = path.join(root, "pkg/setup.mjs");
 const builder = path.join(root, "tools/build-package-release.mjs");
 const historyBytes = await readFile(path.join(root, "pkg/adapters/managed-history.json"));
 const history = JSON.parse(historyBytes.toString("utf8"));
-const target = "1.24.0";
+const target = "1.25.0";
 const releaseTag = "v" + target;
 const manifest = ".aihaus/manifest.json";
 const icmManifest = ".aihaus/icm-manifest.json";
@@ -232,7 +232,7 @@ async function assertFactoryPaths(repo, run) {
 }
 
 // V-16: the managed history lists 1.22.0, 1.23.0 and 1.24.0 exactly and knows every base digest.
-test("V-16 managed history records 1.22.0, 1.23.0, 1.24.0 and every base digest", () => {
+test("V-16 managed history records 1.22.0, 1.23.0, 1.24.0, 1.25.0 and every base digest", () => {
   for (const commit of ["06eda798c9d154d40ebd0021eb7d62ec9388cab1", "50849563129fea99de6d3ae7e358a7d5a17c69f0",
     "b87d4bd77cbee598d98711180c82c46596751f34"]) {
     assert.ok(history.commits.includes(commit), commit);
@@ -242,6 +242,7 @@ test("V-16 managed history records 1.22.0, 1.23.0, 1.24.0 and every base digest"
   assert.equal(shipped123.length, 38);
   assert.deepEqual(history.versions["1.23.0"], shipped123);
   assert.equal(shipped.length, 39);
+  assert.deepEqual(history.versions["1.24.0"], shipped);
   assert.deepEqual(history.versions[target], shipped);
   assert.deepEqual(sorted(shipped), shipped);
   for (const base of bases) {

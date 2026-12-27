@@ -170,7 +170,7 @@ for (const base of bases) {
         const noManagedBackups = async () => assert.deepEqual(await listFiles(path.join(repo, ".aihaus/backups/managed")), []);
         const noBakFiles = async () => assert.deepEqual((await listFiles(path.join(repo, ".aihaus"))).filter((file) => file.endsWith(".bak")), []);
 
-        // Upgrade to 1.24.0: managed history must recognize every base file.
+        // Upgrade to 1.25.0: managed history must recognize every base file.
         const preview = setup(current, "--check");
         assert.equal(preview.changesRequired, true);
         assert.deepEqual(preview.wouldCreate, []);
@@ -188,14 +188,14 @@ for (const base of bases) {
           assert.deepEqual(await readFile(path.join(repo, file)), await readFile(path.join(root, "pkg", file)), file);
         }
         for (const file of base.kept) assert.deepEqual(await readFile(path.join(repo, file)), released[file], file);
-        assert.equal((await readFile(path.join(repo, version), "utf8")).trim(), "1.24.0");
-        // Both manifests keep their schemas; only flow_version moves to 1.24.0.
+        assert.equal((await readFile(path.join(repo, version), "utf8")).trim(), "1.25.0");
+        // Both manifests keep their schemas; only flow_version moves to 1.25.0.
         const upgraded = await readInstallationManifest(repo);
         assert.equal(upgraded.status, "valid");
-        assert.deepEqual(upgraded.data, { ...installation.data, flow_version: "1.24.0" });
+        assert.deepEqual(upgraded.data, { ...installation.data, flow_version: "1.25.0" });
         const upgradedIcm = await readIcmManifest(repo);
         assert.equal(upgradedIcm.status, "valid");
-        assert.deepEqual(upgradedIcm.data, { ...icm.data, flow_version: "1.24.0" });
+        assert.deepEqual(upgradedIcm.data, { ...icm.data, flow_version: "1.25.0" });
         const checked = verify().checked;
         assert.ok(checked.includes(parallelism));
         assert.ok(checked.includes(autonomy));
@@ -212,7 +212,7 @@ for (const base of bases) {
         assert.deepEqual(managedWarnings(setup(current)), []);
         assert.equal(await treeDigest(path.join(repo, ".aihaus")), before);
 
-        // Rollback: move the 1.24.0 files aside, then rerun the pinned base installer.
+        // Rollback: move the 1.25.0 files aside, then rerun the pinned base installer.
         const aside = path.join(lab, "parallelism-rollback");
         for (const file of [...base.added, ...base.changed]) {
           await mkdir(path.dirname(path.join(aside, file)), { recursive: true });

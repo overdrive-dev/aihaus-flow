@@ -99,6 +99,9 @@ above. Log reuse also obeys these limits:
 - Reused evidence covers test proof only. It never replaces judgment, production
   review, human acceptance, or a migration check.
 
+Test evidence reuse stays within the three cases above. Verdict reuse after a
+clean reanchor follows `adversarial-review.md` instead.
+
 ## Technical delivery history
 
 Every completed delivery requires one receipt in the project-owned, versionable
