@@ -1,18 +1,18 @@
-# Upgrade to AIHAUS Flow 1.24.0
+# Upgrade to AIHAUS Flow 1.25.0
 
-Use a pinned 1.24.0 source checkout or, once published, its versioned release
+Use a pinned 1.25.0 source checkout or, once published, its versioned release
 package. Node.js 22+ and Git are required.
 
-## Upgrade from 1.23.0, 1.22.0, 1.21.0, or 1.20.0
+## Upgrade from 1.24.0, 1.23.0, 1.22.0, 1.21.0, or 1.20.0
 
 1. Pause writers and snapshot tracked and untracked project state. Record the
    old package ref, tracker mode, and provider. Keep config, local kanban,
    project memory, extensions, history, and filled execution documents.
 2. From the consumer Git root, run
-   `node <pinned-1.24.0-source>/pkg/setup.mjs --target . --check --json`.
+   `node <pinned-1.25.0-source>/pkg/setup.mjs --target . --check --json`.
    A release package provides the equivalent `aihaus init --target . --check --json`.
    Compare local files against both pinned versions before applying the upgrade.
-   From 1.21.0, 1.22.0, or 1.23.0, the managed history recognizes every
+   From 1.21.0, 1.22.0, 1.23.0, or 1.24.0, the managed history recognizes every
    shipped file, so unchanged files are replaced without `Local edit` backups;
    real local edits are still preserved.
 3. Review preserved local content and resolve any collision before writing.
@@ -56,6 +56,30 @@ map, refresh, feature room, roles, contracts, and tools are unchanged.
 1.23.0 also uses the pinned setup procedure; its read paths are unchanged and
 the new contract sits beside the others.
 1.24.0 also uses the pinned setup procedure; its read paths are unchanged and the new testing contract sits beside the others.
+1.25.0 also uses the pinned setup procedure; its read paths and contract inventory are unchanged.
+
+## What 1.25.0 changes
+
+1.25.0 updates five managed contracts and keeps the managed path inventory.
+Both manifest schemas, the map, rooms, roles, and tool paths stay unchanged.
+
+- Review and evidence define when verdicts carry over to a clean reanchor.
+- Branch rules define admission to the highest-risk delivery class batch.
+- Testing defines automatic discovery, inventory checks, and shared queue rules.
+- Operational safety requires verified delivery for worktree release.
+
+Managed history recognizes every shipped file from 1.24.0, including
+`.aihaus/contracts/testing.md`. An unmodified 1.24.0 upgrade produces no
+`Local edit` warnings or backups. Genuine edits to the five changed contracts
+are backed up byte for byte under `.aihaus/backups/managed/<hash>/...` with a
+`Local edit` warning before replacement. Retain the backups and move any needed
+project rules to project-owned files. Do not use `--force` as a workaround or
+copy a backup over a managed file. A divergent project-owned testing contract
+in a 1.23.0 installation still causes `upgrade collision` (exit 2) before any
+write, even with `--force`.
+
+The new rules are normative. Setup does not operate branches, test registries,
+test queues, or worktrees in the consumer project.
 
 ## What 1.24.0 changes
 
@@ -159,26 +183,43 @@ aihaus.installation.v1 and `.aihaus/icm-manifest.json` keeps aihaus.icm.v1.
 - After the upgrade, confirm both contracts exist, `icm-verify.mjs` passes, and
   a second preview reports `changesRequired: false`.
 
+## Roll back to 1.24.0
+
+1. Pause writers and snapshot current state. Compare
+   `.aihaus/contracts/adversarial-review.md`, `.aihaus/contracts/branches.md`,
+   `.aihaus/contracts/evidence.md`, `.aihaus/contracts/ops-safety.md`, and
+   `.aihaus/contracts/testing.md` to their official 1.25.0 bytes. Move
+   project edits to a project-owned location.
+2. Save all five contracts outside their active paths. If any remains, the
+   1.24.0 installer rejects it with `upgrade collision` (exit 2) before writing.
+   The two versions have the same managed path inventory.
+3. Preview and apply the pinned 1.24.0 installer
+   (`ff55ced7ee5f0ec56881a590d9c38c6e7cf37ae9`). It restores all five
+   contracts from 1.24.0 and preserves both manifest schemas.
+4. Verify `.aihaus/VERSION` is 1.24.0, both manifests, ICM verification, tracker
+   mode, and a second preview with `changesRequired: false` before resuming.
+
 ## Roll back to 1.23.0
 
 1. Pause writers and snapshot current data. Compare
+   `.aihaus/contracts/adversarial-review.md`, `.aihaus/contracts/branches.md`,
+   `.aihaus/contracts/evidence.md`, `.aihaus/contracts/ops-safety.md`, and
    `.aihaus/contracts/testing.md`, `.aihaus/contracts/harness.md`,
-   `.aihaus/contracts/evidence.md`, `.aihaus/contracts/adversarial-review.md`,
    `.aihaus/rooms/bugfix/CONTEXT.md`, `.aihaus/rooms/feature/CONTEXT.md`,
    `.aihaus/roles/orchestrator.md`, `.aihaus/roles/implementer.md`,
    `.aihaus/roles/reviewer.md`, and `.aihaus/roles/verifier.md` to the pinned
-   1.24.0 bytes. Move any project edit to a project-owned location.
-2. Save those ten files outside their active paths. The 1.23.0 installer does
-   not know the 1.24.0 digests or the 1.24.0 version: if any of the nine changed
-   files is still in place, its preview stops with `upgrade collision` (exit 2)
-   and writes nothing. It does not back the files up for you, and it keeps a
-   `testing.md` left in place as unknown content (`Unknown content preserved`),
-   so move it too.
-3. Preview and apply the pinned 1.23.0 installer. It recreates the nine 1.23.0
-   files and leaves no `.aihaus/contracts/testing.md`. Keep both manifests in
-   place; their schemas do not change.
-4. Verify `.aihaus/VERSION`, both manifests, `icm-verify.mjs`, tracker mode, and
-   a second preview with `changesRequired: false` before resuming writers.
+   1.25.0 bytes. Move any project edit to a project-owned location.
+2. Save those twelve files outside their active paths. The 1.23.0 installer
+   stops before writing with `upgrade collision` (exit 2) if any of the eleven
+   changed files remains in place. It keeps a `testing.md` left in place as
+   unknown content (`Unknown content preserved`), so move it too. When rolling back
+   from 1.24.0, save ten files: the same list excluding `branches.md` and
+   `ops-safety.md`, which still match 1.23.0.
+3. Preview and apply the pinned 1.23.0 installer. It recreates the eleven
+   1.23.0 files (nine from 1.24.0) and leaves no `.aihaus/contracts/testing.md`.
+   Keep both manifests in place; their schemas do not change.
+4. Verify `.aihaus/VERSION`, both manifests, ICM verification, tracker mode,
+   and a second preview with `changesRequired: false` before resuming writers.
 
 ## Roll back to 1.22.0
 
@@ -189,9 +230,9 @@ aihaus.installation.v1 and `.aihaus/icm-manifest.json` keeps aihaus.icm.v1.
    `.aihaus/conventions.md`, `.aihaus/rooms/bugfix/CONTEXT.md`,
    `.aihaus/rooms/feature/CONTEXT.md`, and the four `.aihaus/roles/` files
    `orchestrator.md`, `implementer.md`, `reviewer.md`, and `verifier.md` to
-   the pinned 1.24.0 bytes. Move any project edit to a project-owned location.
+   the pinned 1.25.0 bytes. Move any project edit to a project-owned location.
 2. Save those thirteen files outside their active paths. The 1.22.0 installer
-   does not know the 1.23.0 or 1.24.0 digests or versions: if any of the eleven
+   does not know the 1.23.0 through 1.25.0 digests or versions: if any of the eleven
    changed files is still in place, its preview stops with `upgrade collision`
    (exit 2) and writes nothing. It does not back the files up for you, and it
    keeps a `testing.md` or `branches.md` left in place as unknown content, so
@@ -221,7 +262,7 @@ next section.
    files is still in place, its preview stops with `upgrade collision` (exit 2)
    and writes nothing. It does not back the files up for you, and it keeps
    `autonomy.md` or `parallelism.md` left in place as unknown content. If you
-   skip the rollback to 1.22.0, compare against the pinned 1.24.0 bytes and also
+   skip the rollback to 1.22.0, compare against the pinned 1.25.0 bytes and also
    save `.aihaus/contracts/branches.md`, `.aihaus/contracts/testing.md`,
    `.aihaus/contracts/evidence.md`, `.aihaus/contracts/adversarial-review.md`,
    and `.aihaus/conventions.md`, sixteen files in total.

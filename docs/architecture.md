@@ -196,6 +196,12 @@ pre-merge remote CI keeps its full regression suite in the local gate. The
 harness, evidence, adversarial review, bugfix and feature rooms, and the
 orchestrator, implementer, reviewer, and verifier Inputs follow it.
 
+The delivery contracts define clean reanchor verdict reuse separately from
+test evidence reuse, and set admission rules for disjoint batches. Testing
+covers automatic discovery through a recorded inventory comparison and a
+shared queue with protected-environment precedence. Operational safety binds
+worktree release to verified delivery at the current destination tip.
+
 The agent chooses how to carry out each request: alone, with a planner and
 executors, in parallel, or through a host workflow engine. Package rules fix
 only what that choice must not lose. A behavior change gets a judgment pass in

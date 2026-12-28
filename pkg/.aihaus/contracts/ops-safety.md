@@ -107,3 +107,26 @@ containment.
 Apply **Delta-Only scope** after the first audit round. Verify closure of
 earlier critical blockers and check the adjustment for new critical risk.
 Do not open addenda for new noncritical findings on later rounds.
+
+## Worktree release with verified delivery
+
+The orchestrator releases only a clean worktree with no modified or untracked
+files. Bind the execution record to the proven candidate SHA and the real
+commit that delivered it at the destination. Require current HEAD to match the
+proven candidate SHA. Use VCS
+proof that the content delivered by that candidate remains present in the tree
+of the current destination tip. This applies to a direct merge, squash,
+cherry-pick, and temporary integration already delivered. If the tip advances,
+revalidate at the current tip. Retain the folder whenever proof is missing or
+inconclusive.
+
+Retain the folder for a dirty worktree, divergent HEAD, a reverted cherry-pick
+at the destination, the same path with different content, or a terminal record
+that omits the candidate. File names and historical patch equivalence alone
+do not prove delivery. For detached HEAD, require a local branch retaining the
+commit. Retain the folder if there is pending batch membership.
+
+Immediately before removal, recheck HEAD, branch, clean status, and ignored
+content that belongs to the project or operator. Retain the folder if any
+check changes or ignored content needs preservation. Release removes only the
+worktree directory and preserves 100% of branches.

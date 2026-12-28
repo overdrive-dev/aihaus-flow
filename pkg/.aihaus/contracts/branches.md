@@ -80,6 +80,19 @@ Record the gate result, the manifest, and the batch SHA in the batch receipt
 with the other evidence that `evidence.md` requires. A failed gate stops the
 batch until the foreign commit or content leaves it.
 
+**High-risk delivery class batches.** A batch groups 3 to 5 deliveries of the
+highest-risk delivery class only with a complete batch manifest naming the
+destination, base ref and SHA, and every admitted delivery, and with pairwise
+disjoint functional files. A delivery with a database or schema migration or
+an explicit isolation marker runs in its own batch. Single deliveries remain
+valid.
+
+Reject a grouped batch with overlapping functional files, any database or
+schema migration, an explicit isolation marker, an incomplete manifest, or
+more than 5 deliveries of the highest-risk delivery class. Reject the batch if
+it lacks a passing full suite, a passing local batch gate, or independent 3/3
+approval on the batch SHA.
+
 ## Migrations and lean dev checks
 
 **Rule 7: Migrations.** Reserve the migration number before creating the

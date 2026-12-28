@@ -93,7 +93,7 @@ for (const mode of ["native", "external"]) {
     await put(repo, retired, run("git", ["show", "v1.3.0:pkg/" + retired], root));
     assert.ok(setup(current).removed.includes(retired));
     const packageVersion = (await readFile(path.join(root, "pkg/VERSION"), "utf8")).trim();
-    assert.equal(packageVersion, "1.24.0");
+    assert.equal(packageVersion, "1.25.0");
     const activeV121 = await readV120Manifest(repo);
     assert.equal(activeV121.status, "valid");
     assert.deepEqual(activeV121.data, { ...legacyManifest.data, flow_version: packageVersion });

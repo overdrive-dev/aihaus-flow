@@ -8,15 +8,15 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { readIcmManifest, readInstallationManifest } from "../../pkg/.aihaus/tools/install-manifest.mjs";
 
-// Upgrade and rollback lab from the 1.22.0 release to the current release (1.24.0), which keeps the
-// branch flow contract of 1.23.0 and adds the testing contract. Run it on the host with
+// Upgrade and rollback lab from the 1.22.0 release to the current release (1.25.0), which keeps the
+// branch flow and testing contracts. Run it on the host with
 // `node --test tests/lab/upgrade-v1230.test.mjs`; it needs the full Git history.
 const root = fileURLToPath(new URL("../..", import.meta.url));
 const current = path.join(root, "pkg/setup.mjs");
 const builder = path.join(root, "tools/build-package-release.mjs");
 const historyBytes = await readFile(path.join(root, "pkg/adapters/managed-history.json"));
 const history = JSON.parse(historyBytes.toString("utf8"));
-const target = "1.24.0";
+const target = "1.25.0";
 const baseVersion = "1.22.0";
 const releaseTag = "v" + target;
 const baseSha = "e8ad2d5c113d301e09e59e7c5da1e6566c9213c6";
@@ -34,10 +34,9 @@ const harness = ".aihaus/contracts/harness.md";
 const kanbanReadme = ".aihaus/memory/kanban/README.md";
 const roles = ["implementer", "orchestrator", "reviewer", "verifier"].map((role) => ".aihaus/roles/" + role + ".md");
 const rooms = ["bugfix", "feature", "research"].map((room) => ".aihaus/rooms/" + room + "/CONTEXT.md");
-// The eleven 1.22.0 files that differ in 1.24.0: seven changed by 1.23.0 and four more changed by 1.24.0.
+// The eleven 1.22.0 files that differ in 1.25.0: seven changed by 1.23.0 and four more changed by 1.24.0.
 const changed = [harness, ".aihaus/contracts/ops-safety.md", conventions, ...roles, evidence, adversarial, ...rooms.slice(0, 2)];
-// The nine 1.23.0 files that 1.24.0 changes; ops-safety.md and conventions.md keep their 1.23.0 bytes.
-const changed124 = [harness, ...roles, evidence, adversarial, ...rooms.slice(0, 2)];
+const changed125 = [adversarial, branches, evidence, ".aihaus/contracts/ops-safety.md", testing];
 const refreshed = [".aihaus/VERSION", ".aihaus/contracts/", ".aihaus/conventions.md", ".aihaus/icm-manifest.json", ".aihaus/manifest.json", ".aihaus/roles/", ".aihaus/rooms/"];
 const shipped = [
   ".aihaus/MAP.md", ".aihaus/REFRESH.md", ".aihaus/THIRD-PARTY-NOTICES.md",
@@ -52,9 +51,9 @@ const shipped = [
   ".aihaus/tools/path-safety.mjs", ".aihaus/tools/refresh.mjs", ".aihaus/tools/scope-check.mjs",
   ".aihaus/tools/task.mjs", ".aihaus/tools/tracker-config.mjs",
 ];
-// The 37 files 1.22.0 shipped: everything 1.24.0 ships except the branches and testing contracts.
+// The 37 files 1.22.0 shipped: everything 1.25.0 ships except the branches and testing contracts.
 const shipped122 = shipped.filter((file) => file !== branches && file !== testing);
-// The 38 files 1.23.0 shipped: everything 1.24.0 ships except the testing contract.
+// The 38 files 1.23.0 shipped: everything 1.25.0 ships except the testing contract.
 const shipped123 = shipped.filter((file) => file !== testing);
 const gitUser = ["-c", "user.name=lab", "-c", "user.email=lab@example.invalid", "-c", "commit.gpgsign=false"];
 
@@ -236,18 +235,19 @@ function seedMainOnly(run) {
 }
 
 // U-02: the managed history lists 1.23.0 and 1.24.0 exactly and knows every 1.22.0 digest.
-test("U-02 managed history records 1.23.0, 1.24.0 and every 1.22.0 digest", async () => {
+test("U-02 managed history records 1.23.0, 1.24.0, 1.25.0 and every 1.22.0 digest", async () => {
   assert.ok(history.commits.includes(baseSha), baseSha);
   assert.equal(shipped122.length, 37);
   assert.deepEqual(history.versions[baseVersion], shipped122);
   assert.equal(shipped123.length, 38);
   assert.deepEqual(history.versions["1.23.0"], shipped123);
   assert.equal(shipped.length, 39);
+  assert.deepEqual(history.versions["1.24.0"], shipped);
   assert.deepEqual(history.versions[target], shipped);
   assert.deepEqual(sorted(shipped), shipped);
   assert.equal(shipped.indexOf(branches), 7);
   assert.equal(shipped.indexOf(testing), 13);
-  assert.equal(Object.hasOwn(history.files, testing), false);
+  assert.deepEqual(history.files[testing], ["c5697ae7d5ccd6e040ae39a9ab414ce6e3ea366168fe5e23e2a51df153cb20db"]);
   requireCommit(baseSha);
   assert.notEqual(git(["show", baseSha + ":pkg/" + branches], "buffer").status, 0, "branches.md is new after 1.22.0");
   for (const file of shipped122) {
@@ -258,9 +258,13 @@ test("U-02 managed history records 1.23.0, 1.24.0 and every 1.22.0 digest", asyn
   for (const file of changed) {
     const shown = git(["show", baseSha + ":pkg/" + file], "buffer");
     const currentDigest = sha256(lf(await readFile(path.join(root, "pkg", file))));
-    // A file 1.24.0 changes keeps its current digest out; an unchanged one carries its 1.23.0 digest.
-    assert.equal(history.files[file]?.includes(currentDigest), !changed124.includes(file), file + " current digest and the history");
+    // Current bytes are known only for files carried forward from an earlier release.
+    assert.equal(history.files[file]?.includes(currentDigest), !changed125.includes(file), file + " current digest and the history");
     assert.notEqual(sha256(lf(shown.stdout)), currentDigest, file + " changes");
+  }
+  for (const file of changed125) {
+    const currentDigest = sha256(lf(await readFile(path.join(root, "pkg", file))));
+    assert.ok(!history.files[file].includes(currentDigest), file);
   }
 });
 

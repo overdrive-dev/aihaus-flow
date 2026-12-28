@@ -57,3 +57,25 @@ has it, and in the local verification gate otherwise.
 Reuse follows only the three closed cases in `evidence.md` and adds no case. It keeps the checks of
 execution provenance and criterion coverage, and the 3/3 approval on the candidate SHA. A missing,
 incomplete, or other-SHA log is a coverage gap that the verifier runs as a new check.
+
+## Automatic test discovery
+
+Projects with manual test registries are encouraged to adopt automatic test
+discovery under a recorded project decision to avoid mechanical batch conflicts.
+Require a verifiable before-and-after comparison of the blocking test inventory.
+Reject the transition if the comparison is missing or any blocking test is
+silently removed. A reduction requires an explicit product owner decision and
+a record of the affected tests and justification.
+
+## Shared test queue, starvation prevention, and superseded SHA
+
+Protected environments such as production and staging take unconditional
+precedence over development and individual delivery jobs. For every other
+delivery class, define configurable quotas and maximum wait times in the
+accepted policy for starvation prevention.
+
+When enqueuing a new candidate SHA, atomically cancel only jobs still queued
+in the same execution context (the same task or run, or the same worktree
+directory) whose SHA the new candidate supersedes. A superseded SHA never
+causes cancellation or interruption of running jobs. Preserve parallel jobs
+for the same SHA and all jobs in other contexts.

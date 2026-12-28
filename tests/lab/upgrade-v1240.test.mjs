@@ -8,15 +8,15 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { readIcmManifest, readInstallationManifest } from "../../pkg/.aihaus/tools/install-manifest.mjs";
 
-// Upgrade and rollback lab from the 1.23.0 release to the current release (1.24.0), which adds the
-// testing contract and aligns nine contracts, rooms, and roles with it. Run it on the host with
+// Upgrade and rollback lab from the 1.23.0 release to the current release (1.25.0), which ships the
+// testing contract and updates eleven other managed paths relative to 1.23.0. Run it on the host with
 // `node --test tests/lab/upgrade-v1240.test.mjs`; it needs the full Git history.
 const root = fileURLToPath(new URL("../..", import.meta.url));
 const current = path.join(root, "pkg/setup.mjs");
 const builder = path.join(root, "tools/build-package-release.mjs");
 const historyBytes = await readFile(path.join(root, "pkg/adapters/managed-history.json"));
 const history = JSON.parse(historyBytes.toString("utf8"));
-const target = "1.24.0";
+const target = "1.25.0";
 const baseVersion = "1.23.0";
 const releaseTag = "v" + target;
 const baseSha = "1e3212da1d509dbcb13ad26efb6186a58902e34a";
@@ -35,9 +35,10 @@ const conventions = ".aihaus/conventions.md";
 const kanbanReadme = ".aihaus/memory/kanban/README.md";
 const roles = ["implementer", "orchestrator", "reviewer", "verifier"].map((role) => ".aihaus/roles/" + role + ".md");
 const rooms = ["bugfix", "feature", "research"].map((room) => ".aihaus/rooms/" + room + "/CONTEXT.md");
-// The nine 1.23.0 files that 1.24.0 changes.
-const changed = [harness, evidence, adversarial, ...rooms.slice(0, 2), ...roles];
-// The ten files a rollback to 1.23.0 moves aside: the new contract and the nine changed files.
+// The eleven 1.23.0 files that differ in 1.25.0.
+const changed = [harness, evidence, adversarial, ...rooms.slice(0, 2), ...roles, branches, opsSafety];
+const changed125 = [adversarial, branches, evidence, opsSafety, testing];
+// The twelve files a rollback to 1.23.0 moves aside: testing and the eleven changed files.
 const rollbackSet = [testing, ...changed];
 const refreshed = [".aihaus/VERSION", ".aihaus/contracts/", ".aihaus/icm-manifest.json", ".aihaus/manifest.json", ".aihaus/roles/", ".aihaus/rooms/"];
 // LF digests of the eight 1.23.0 files that 1.24.0 adds to the managed history.
@@ -242,15 +243,16 @@ async function assertReadPaths(repo, run) {
 }
 
 // U-02: the managed history knows every 1.23.0 digest, including the eight that 1.24.0 adds.
-test("U-02 managed history records 1.24.0 and every 1.23.0 digest", async () => {
+test("U-02 managed history records 1.24.0, 1.25.0 and every 1.23.0 digest", async () => {
   assert.ok(history.commits.includes(baseSha), baseSha);
   assert.equal(shipped123.length, 38);
   assert.deepEqual(history.versions[baseVersion], shipped123);
   assert.equal(shipped.length, 39);
+  assert.deepEqual(history.versions["1.24.0"], shipped);
   assert.deepEqual(history.versions[target], shipped);
   assert.deepEqual(sorted(shipped), shipped);
   assert.equal(shipped.indexOf(testing), 13);
-  assert.equal(Object.hasOwn(history.files, testing), false);
+  assert.deepEqual(history.files[testing], ["c5697ae7d5ccd6e040ae39a9ab414ce6e3ea366168fe5e23e2a51df153cb20db"]);
   requireCommit(baseSha);
   assert.notEqual(git(["show", baseSha + ":pkg/" + testing], "buffer").status, 0, "testing.md is new after 1.23.0");
   for (const file of shipped123) {
@@ -266,7 +268,11 @@ test("U-02 managed history records 1.24.0 and every 1.23.0 digest", async () => 
     const shown = git(["show", baseSha + ":pkg/" + file], "buffer");
     const currentDigest = sha256(lf(await readFile(path.join(root, "pkg", file))));
     assert.notEqual(sha256(lf(shown.stdout)), currentDigest, file + " changes");
-    assert.equal(history.files[file].includes(currentDigest), false, file + " keeps its current digest out");
+    assert.equal(history.files[file].includes(currentDigest), !changed125.includes(file), file + " current digest");
+  }
+  for (const file of changed125) {
+    const currentDigest = sha256(lf(await readFile(path.join(root, "pkg", file))));
+    assert.ok(!history.files[file].includes(currentDigest), file);
   }
 });
 
@@ -330,7 +336,7 @@ for (const mode of ["native", "external"]) {
       assert.deepEqual(managedWarnings(again), []);
       assert.equal(await treeDigest(path.join(repo, ".aihaus")), before);
 
-      // U-17: move the ten files that differ from 1.23.0 aside, then rerun the 1.23.0 installer.
+      // U-17: move the twelve files that differ from 1.23.0 aside, then rerun the 1.23.0 installer.
       const aside = path.join(lab, "rollback-aside");
       const moved = Object.fromEntries(await Promise.all(rollbackSet.map(async (file) => [file, await readFile(path.join(repo, file))])));
       await moveAside(repo, aside, rollbackSet);
@@ -374,7 +380,7 @@ for (const mode of ["native", "external"]) {
 }
 
 // U-05: without the eight recorded digests, the same upgrade reports false local edits.
-test("U-05 control without the eight 1.23.0 digests reports five local edits", () =>
+test("U-05 control without the eight 1.23.0 digests reports seven local edits", () =>
   fixture(async ({ lab, repo, run, setup }) => {
     await installBase(lab, run, setup, "native");
     const control = path.join(lab, "control-pkg");
@@ -385,7 +391,7 @@ test("U-05 control without the eight 1.23.0 digests reports five local edits", (
       if (!trimmed.files[file].length) delete trimmed.files[file];
     }
     await writeFile(path.join(control, "adapters/managed-history.json"), JSON.stringify(trimmed, null, 2) + "\n");
-    const falsePositives = [harness, ...roles];
+    const falsePositives = [branches, harness, opsSafety, ...roles];
     const installed = Object.fromEntries(await Promise.all(falsePositives.map(async (file) => [file, await readFile(path.join(repo, file))])));
     const expected = falsePositives.map((file) => localEdit(file, installed[file])).sort();
     const preview = setup(path.join(control, "setup.mjs"), "--check");
@@ -468,8 +474,8 @@ test("U-13 upgrade from " + baseVersion + " preserves two real local edits", () 
     }
   }));
 
-// U-21: a 1.23.0 project with a local edit in each of the nine changed files keeps every edit in a backup.
-test("U-21 upgrade from " + baseVersion + " with local edits in the nine changed files", () =>
+// U-21: a 1.23.0 project with a local edit in each of the eleven changed files keeps every edit in a backup.
+test("U-21 upgrade from " + baseVersion + " with local edits in the eleven changed files", () =>
   fixture(async ({ lab, repo, run, setup }) => {
     const preserved = preservedFor("native");
     for (const [file, bytes] of Object.entries(preserved)) await put(repo, file, bytes);
@@ -594,7 +600,7 @@ test("U-16 rollback to " + baseVersion + " without moving the changed files is r
       assert.deepEqual(await manifests(), upgradedManifests);
       assert.deepEqual(await listFiles(path.join(repo, ".aihaus/backups/managed")), []);
     }
-    // Each of the nine changed files alone is enough to stop it.
+    // Each of the eleven changed files alone is enough to stop it.
     const aside = path.join(lab, "rollback-aside");
     await moveAside(repo, aside, rollbackSet);
     for (const file of changed) {
@@ -649,8 +655,9 @@ test("U-23 upgrade guide and changelog match the lab", async () => {
   assert.notEqual(start, -1);
   const rollback = flat(upgrade.slice(start, upgrade.indexOf("\n## ", start + 1)));
   for (const file of rollbackSet) assert.ok(rollback.includes("`" + file + "`"), file);
-  assert.ok(rollback.includes("Save those ten files outside their active paths."));
+  assert.ok(rollback.includes("Save those twelve files outside their active paths."));
   assert.ok(rollback.includes("`testing.md` left in place as unknown content (`Unknown content preserved`), so move it too."));
+  assert.ok(rollback.includes("from 1.24.0, save ten files"));
   assert.ok(rollback.includes("leaves no `.aihaus/contracts/testing.md`"));
   const changes = flat(upgrade.slice(upgrade.indexOf("\n## What " + target + " changes\n")));
   for (const phrase of [

@@ -317,9 +317,9 @@ test("B-24 setup and runner register the contract and its test", async () => {
   assert.doesNotMatch(runner, /upgrade-v1230/);
 });
 
-test("B-25 version is 1.24.0", async () => {
-  assert.equal(await readRoot("pkg/VERSION"), "1.24.0\n");
-  assert.equal(JSON.parse(await readRoot("pkg/package.json")).version, "1.24.0");
+test("B-25 version is 1.25.0", async () => {
+  assert.equal(await readRoot("pkg/VERSION"), "1.25.0\n");
+  assert.equal(JSON.parse(await readRoot("pkg/package.json")).version, "1.25.0");
 });
 
 test("B-26 managed history only grows", async () => {
@@ -331,9 +331,10 @@ test("B-26 managed history only grows", async () => {
     "d9efdb1eea1f577d6c7530dae925060c6ced9fa0", "06eda798c9d154d40ebd0021eb7d62ec9388cab1",
     "50849563129fea99de6d3ae7e358a7d5a17c69f0", "b87d4bd77cbee598d98711180c82c46596751f34",
     "e8ad2d5c113d301e09e59e7c5da1e6566c9213c6", "1e3212da1d509dbcb13ad26efb6186a58902e34a",
+    "ff55ced7ee5f0ec56881a590d9c38c6e7cf37ae9",
   ]);
   assert.deepEqual(Object.keys(history.versions).sort(),
-    ["1.10.0", "1.17.0", "1.18.0", "1.19.0", "1.20.0", "1.21.0", "1.22.0", "1.23.0", "1.24.0", "1.3.0", "1.4.0"]);
+    ["1.10.0", "1.17.0", "1.18.0", "1.19.0", "1.20.0", "1.21.0", "1.22.0", "1.23.0", "1.24.0", "1.25.0", "1.3.0", "1.4.0"]);
   const previous = history.versions["1.22.0"];
   assert.equal(previous.length, 37);
   assert.ok(!previous.includes(".aihaus/contracts/branches.md"));
@@ -342,7 +343,7 @@ test("B-26 managed history only grows", async () => {
   assert.equal(current.length, 38);
   assert.equal(new Set(current).size, 38);
   assert.equal(current.indexOf(".aihaus/contracts/branches.md"), 7);
-  assert.equal(Object.keys(history.files).length, 40);
+  assert.equal(Object.keys(history.files).length, 41);
   // 1.24.0 records the 1.23.0 digest of the branches contract.
   assert.deepEqual(history.files[".aihaus/contracts/branches.md"], ["20b2db5ee24ce3f0ba3b6f1a5fde65f3bd054c7e8f7d686d14923a2f3eb027bb"]);
   // LF digests of the seven 1.22.0 files that 1.23.0 changes.
